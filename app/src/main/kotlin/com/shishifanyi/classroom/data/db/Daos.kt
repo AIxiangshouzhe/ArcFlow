@@ -1,0 +1,158 @@
+package com.shishifanyi.classroom.data.db
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface CourseDao {
+    @Query("SELECT * FROM courses ORDER BY id ASC")
+    fun observeAll(): Flow<List<CourseEntity>>
+
+    @Query("SELECT * FROM courses ORDER BY id ASC")
+    suspend fun getAll(): List<CourseEntity>
+
+    @Query("SELECT * FROM courses WHERE id = :id")
+    suspend fun getById(id: Long): CourseEntity?
+
+    @Query("SELECT COUNT(*) FROM courses")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(course: CourseEntity): Long
+
+    @Update
+    suspend fun update(course: CourseEntity)
+
+    @Delete
+    suspend fun delete(course: CourseEntity)
+}
+
+@Dao
+interface TermDao {
+    @Query("SELECT * FROM terms WHERE courseId = :courseId ORDER BY englishTerm COLLATE NOCASE ASC")
+    fun observeByCourse(courseId: Long): Flow<List<TermEntity>>
+
+    @Query("SELECT * FROM terms WHERE courseId = :courseId ORDER BY englishTerm COLLATE NOCASE ASC")
+    suspend fun getByCourse(courseId: Long): List<TermEntity>
+
+    @Query("SELECT * FROM terms ORDER BY englishTerm COLLATE NOCASE ASC")
+    suspend fun getAll(): List<TermEntity>
+
+    @Query("SELECT * FROM terms ORDER BY englishTerm COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<TermEntity>>
+
+    @Query("SELECT COUNT(*) FROM terms WHERE courseId = :courseId")
+    suspend fun countByCourse(courseId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(term: TermEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(terms: List<TermEntity>): List<Long>
+
+    @Update
+    suspend fun update(term: TermEntity)
+
+    @Delete
+    suspend fun delete(term: TermEntity)
+
+    @Query("DELETE FROM terms WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface LectureSessionDao {
+    @Query("SELECT * FROM lecture_sessions ORDER BY startedAt DESC")
+    fun observeAll(): Flow<List<LectureSessionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM lecture_sessions
+        WHERE title LIKE '%' || :query || '%'
+           OR courseName LIKE '%' || :query || '%'
+           OR summaryMarkdown LIKE '%' || :query || '%'
+           OR id IN (
+               SELECT DISTINCT sessionId FROM transcript_segments
+               WHERE englishText LIKE '%' || :query || '%'
+                  OR chineseText LIKE '%' || :query || '%'
+                  OR userNote LIKE '%' || :query || '%'
+           )
+        ORDER BY startedAt DESC
+        """
+    )
+    fun searchSessions(query: String): Flow<List<LectureSessionEntity>>
+
+    @Query("SELECT * FROM lecture_sessions WHERE id = :id")
+    fun observeById(id: Long): Flow<LectureSessionEntity?>
+
+    @Query("SELECT * FROM lecture_sessions WHERE id = :id")
+    suspend fun getById(id: Long): LectureSessionEntity?
+
+    @Insert
+    suspend fun insert(session: LectureSessionEntity): Long
+
+    @Update
+    suspend fun update(session: LectureSessionEntity)
+
+    @Query(
+        """
+        UPDATE lecture_sessions
+        SET endedAt = :endedAt, durationSec = :durationSec, segmentCount = :segmentCount
+        WHERE id = :id
+        """
+    )
+    suspend fun updateProgress(id: Long, endedAt: Long?, durationSec: Long, segmentCount: Int)
+
+    @Query("UPDATE lecture_sessions SET summaryMarkdown = :summary WHERE id = :id")
+    suspend fun updateSummary(id: Long, summary: String)
+
+    @Query("UPDATE lecture_sessions SET title = :title WHERE id = :id")
+    suspend fun updateTitle(id: Long, title: String)
+
+    @Delete
+    suspend fun delete(session: LectureSessionEntity)
+
+    @Query("DELETE FROM lecture_sessions WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface TranscriptSegmentDao {
+    @Query("SELECT * FROM transcript_segments WHERE sessionId = :sessionId ORDER BY seqIndex ASC, id ASC")
+    fun observeBySession(sessionId: Long): Flow<List<TranscriptSegmentEntity>>
+
+    @Query("SELECT * FROM transcript_segments WHERE sessionId = :sessionId ORDER BY seqIndex ASC, id ASC")
+    suspend fun getBySession(sessionId: Long): List<TranscriptSegmentEntity>
+
+    @Query("SELECT * FROM transcript_segments WHERE id = :id")
+    suspend fun getById(id: Long): TranscriptSegmentEntity?
+
+    @Insert
+    suspend fun insert(segment: TranscriptSegmentEntity): Long
+
+    @Query(
+        """
+        UPDATE transcript_segments
+        SET chineseText = :chineseText, translationEngine = :engine, matchedTermsJson = :matchedTermsJson
+        WHERE id = :id
+        """
+    )
+    suspend fun updateTranslation(id: Long, chineseText: String, engine: String, matchedTermsJson: String)
+
+    @Query("UPDATE transcript_segments SET isStarred = :isStarred WHERE id = :id")
+    suspend fun updateStar(id: Long, isStarred: Boolean)
+
+    @Query("UPDATE transcript_segments SET userNote = :note WHERE id = :id")
+    suspend fun updateNote(id: Long, note: String)
+
+    @Query("SELECT * FROM transcript_segments WHERE sessionId = :sessionId ORDER BY seqIndex DESC LIMIT 1")
+    suspend fun getLastBySession(sessionId: Long): TranscriptSegmentEntity?
+
+    @Query("SELECT COUNT(*) FROM transcript_segments WHERE sessionId = :sessionId")
+    suspend fun countBySession(sessionId: Long): Int
+}

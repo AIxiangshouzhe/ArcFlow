@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">声弧</string>
+    <string name="notification_channel_name">课堂实时翻译</string>
+    <string name="notification_channel_desc">在后台持续录音并实时翻译英文课堂内容</string>
+</resources>

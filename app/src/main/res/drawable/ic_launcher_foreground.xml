@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle circular halo ring inside safe zone -->
+    <path
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#2238BDF8"
+        android:fillColor="#00000000" />
+
+    <!-- Soft ambient glow under primary electric arc -->
+    <path
+        android:pathData="M29,60 C35,44 43,34 54,34 C65,34 73,44 79,60"
+        android:strokeWidth="9.0"
+        android:strokeLineCap="round"
+        android:strokeColor="#2638BDF8"
+        android:fillColor="#00000000" />
+
+    <!-- Secondary lower harmonic acoustic wave (EN -> ZH flow) -->
+    <path
+        android:pathData="M31,64 C40,74 48,74 54,60 C60,46 68,46 77,56"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="31"
+                android:startY="64"
+                android:endX="77"
+                android:endY="56">
+                <item android:color="#660284C7" android:offset="0.0" />
+                <item android:color="#CC38BDF8" android:offset="0.5" />
+                <item android:color="#E67DD3FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Primary crisp ArcFlow arch -->
+    <path
+        android:pathData="M29,60 C35,44 43,34 54,34 C65,34 73,44 79,60"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="29"
+                android:startY="60"
+                android:endX="79"
+                android:endY="60">
+                <item android:color="#0EA5E9" android:offset="0.0" />
+                <item android:color="#7DD3FC" android:offset="0.5" />
+                <item android:color="#38BDF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Precision resonance acoustic bars -->
+    <path
+        android:pathData="M43,53 L43,63 M54,44 L54,64 M65,53 L65,63"
+        android:strokeWidth="3.0"
+        android:strokeLineCap="round"
+        android:strokeColor="#CCBAE6FD"
+        android:fillColor="#00000000" />
+
+    <!-- Warm amber arc-focal node glow + core -->
+    <path
+        android:pathData="M54,29 A5,5 0 1,1 53.99,29 Z"
+        android:fillColor="#44FBBF24" />
+    <path
+        android:pathData="M54,31.2 A2.8,2.8 0 1,1 53.99,31.2 Z"
+        android:fillColor="#FBBF24" />
+</vector>

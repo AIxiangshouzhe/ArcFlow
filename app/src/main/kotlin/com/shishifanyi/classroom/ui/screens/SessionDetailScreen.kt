@@ -1,0 +1,274 @@
+package com.shishifanyi.classroom.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shishifanyi.classroom.data.db.TranscriptSegmentEntity
+import com.shishifanyi.classroom.export.ExportFormat
+import com.shishifanyi.classroom.export.LectureExporter
+import com.shishifanyi.classroom.translation.MatchedTermRef
+import com.shishifanyi.classroom.ui.MainViewModel
+import com.shishifanyi.classroom.ui.theme.CinemaSecondary
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SessionDetailScreen(
+    sessionId: Long,
+    viewModel: MainViewModel,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val session by viewModel.observeSession(sessionId).collectAsStateWithLifecycle(initialValue = null)
+    val segments by viewModel.observeSessionSegments(sessionId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val summarizing by viewModel.summaryGenerating.collectAsStateWithLifecycle()
+
+    var starredOnly by remember { mutableStateOf(false) }
+    var showExportMenu by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var titleDraft by remember { mutableStateOf("") }
+    var noteTarget by remember { mutableStateOf<TranscriptSegmentEntity?>(null) }
+    var noteDraft by remember { mutableStateOf("") }
+    var inspectedTerm by remember { mutableStateOf<MatchedTermRef?>(null) }
+
+    val displayed = remember(segments, starredOnly) {
+        if (starredOnly) segments.filter { it.isStarred } else segments
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                title = {
+                    Text(
+                        session?.title ?: "课堂详情",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                actions = {
+                    IconButton(onClick = {
+                        titleDraft = session?.title.orEmpty()
+                        showRenameDialog = true
+                    }) {
+                        Icon(Icons.Default.Edit, contentDescription = "重命名")
+                    }
+                    IconButton(onClick = { showExportMenu = true }) {
+                        Icon(Icons.Default.Share, contentDescription = "导出分享")
+                    }
+                    DropdownMenu(
+                        expanded = showExportMenu,
+                        onDismissRequest = { showExportMenu = false }
+                    ) {
+                        ExportFormat.entries.forEach { fmt ->
+                            DropdownMenuItem(
+                                text = { Text("导出 ${fmt.label}") },
+                                onClick = {
+                                    showExportMenu = false
+                                    session?.let { s ->
+                                        LectureExporter.shareExport(context, s, segments, fmt)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        val s = session
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(innerPadding),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !starredOnly,
+                        onClick = { starredOnly = false },
+                        label = { Text("全部 (${segments.size})") }
+                    )
+                    FilterChip(
+                        selected = starredOnly,
+                        onClick = { starredOnly = true },
+                        leadingIcon = {
+                            Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp), tint = CinemaSecondary)
+                        },
+                        label = { Text("仅看重点 (${segments.count { it.isStarred }})") }
+                    )
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        enabled = s != null && segments.isNotEmpty() && !summarizing,
+                        onClick = { if (s != null) viewModel.generateSummary(s, segments) }
+                    ) {
+                        if (summarizing) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI 总结")
+                    }
+                }
+            }
+
+            if (s != null && s.summaryMarkdown.isNotBlank()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CinemaSecondary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("课后 AI 总结与词汇回顾", style = MaterialTheme.typography.titleMedium, color = CinemaSecondary)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = s.summaryMarkdown,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(displayed, key = { it.id }) { seg ->
+                TranscriptCard(
+                    segment = seg,
+                    fontSizeSp = settings.fontSizeSp,
+                    onToggleStar = { viewModel.toggleStar(seg) },
+                    onEditNote = {
+                        noteTarget = seg
+                        noteDraft = seg.userNote
+                    },
+                    onRetranslate = {
+                        if (s != null) viewModel.retranslateSegment(seg, s.courseId, s.courseName)
+                    },
+                    onTermClick = { inspectedTerm = it }
+                )
+            }
+        }
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("修改课程标题") },
+            text = {
+                OutlinedTextField(
+                    value = titleDraft,
+                    onValueChange = { titleDraft = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.updateSessionTitle(sessionId, titleDraft)
+                    showRenameDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showRenameDialog = false }) { Text("取消") } }
+        )
+    }
+
+    noteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { noteTarget = null },
+            title = { Text("编辑课堂笔记") },
+            text = {
+                OutlinedTextField(
+                    value = noteDraft,
+                    onValueChange = { noteDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.updateNote(target.id, noteDraft)
+                    noteTarget = null
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { noteTarget = null }) { Text("取消") } }
+        )
+    }
+
+    inspectedTerm?.let { term ->
+        AlertDialog(
+            onDismissRequest = { inspectedTerm = null },
+            title = { Text(term.englishTerm) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("中文：${term.chineseTranslation}", style = MaterialTheme.typography.titleMedium)
+                    if (term.notes.isNotBlank()) Text("备注：${term.notes}")
+                }
+            },
+            confirmButton = { TextButton(onClick = { inspectedTerm = null }) { Text("关闭") } }
+        )
+    }
+}
