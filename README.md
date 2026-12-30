@@ -13,7 +13,13 @@
 - **课后复盘与导出**：全文检索、重点星标/课堂笔记、一键生成课后 AI 总结与词汇表、导出分享 `.md` / `.srt` / `.txt`。
 - **暗室护眼模式**：默认低亮度 Classroom Cinema Dark 深色主题，字号可调，上课常亮。
 
-## 安装方法
+## iPhone / iPad / 网页版（PWA · 免 Mac 免签名）
+1. 使用 iPhone Safari 打开：https://aixiangshouzhe.github.io/ArcFlow/
+2. 点击底部 **「分享」→「添加到主屏幕」**，即可像原生 App 一样全屏运行 **声弧**。
+3. 首次打开进入 **「设置」** 填入你的 Deepgram API Key（可选填 DeepSeek / 通义千问 Key；留空自动走免费直译 + 术语后注释）。
+4. **提示**：受 iOS 浏览器限制，网页版不支持锁屏/切后台录音，上课时请保持亮屏放在桌上（默认暗室深色模式更省电，已集成 `WakeLock` 防自动熄屏）。
+
+## 安装方法（Android）
 1. 可直接从本仓库的 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases) 下载预编译的 `ArcFlow-v1.0.0-debug.apk`；或自行编译后获取：
    `app/build/outputs/apk/debug/ArcFlow-v1.0.0-debug.apk`
 2. 拷贝到 Android 手机（Android 8.0+）点击安装（如提示“未知来源应用”，允许安装即可）。
