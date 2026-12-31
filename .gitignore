@@ -16,3 +16,6 @@ local.properties
 deepgram.txt
 *.keystore
 *.jks
+ios/build/
+ios/ArcFlow.xcodeproj/xcuserdata
+ios/ArcFlow.xcodeproj/project.xcworkspace/xcuserdata
