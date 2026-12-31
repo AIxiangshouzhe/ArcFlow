@@ -1126,3 +1126,32 @@ body.theme-light .input, body.theme-light .textarea {
   border-bottom: 1px solid var(--border);
   font-size: 13px;
 }
+
+.divider-line {
+  height: 1px;
+  background: var(--border);
+  margin: 6px 0 2px;
+}
+
+.backup-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(6, 9, 13, 0.28);
+}
+body.theme-light .backup-panel {
+  background: #F8FAFC;
+}
+
+.seg-badge-pending {
+  color: var(--gold);
+  background: var(--gold-soft);
+  border: 1px solid rgba(245, 196, 81, 0.30);
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+}

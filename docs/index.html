@@ -109,7 +109,7 @@
             <div class="readiness-chips">
               <span class="readiness-chip"><span class="chip-dot cyan"></span>Deepgram Nova-3</span>
               <span class="readiness-chip"><span class="chip-dot gold"></span>124 条 EE/EV 术语</span>
-              <span class="readiness-chip"><span class="chip-dot green"></span>本机加密存储</span>
+              <span class="readiness-chip"><span class="chip-dot green"></span>主备 LLM 容灾</span>
             </div>
             <p class="ios-tip">iPhone 网页版请保持页面亮屏放在桌面 · 暗室深色模式极低功耗</p>
           </div>
@@ -231,6 +231,10 @@
           <div class="action-row wrap">
             <button id="btnFilterAll" class="chip active">全部</button>
             <button id="btnFilterStarred" class="chip">仅看重点</button>
+            <button id="btnBatchPolish" class="btn btn-outline btn-sm">
+              <svg class="ico ico-xs gold-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4-1 2 2 1-2 1 1 2-2-1-1 2-1-2-2 1 1-2-2-1 2-1-1-2 2 1 1-2 1 2 2-1Z"/><path d="M5 19 14 10"/></svg>
+              <span>一键精译</span>
+            </button>
             <button id="btnGenSummary" class="btn btn-outline btn-sm">
               <svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
               <span>AI 总结</span>
@@ -270,8 +274,9 @@
           <div class="card settings-card">
             <div class="card-head">
               <span class="step-index">01</span>
-              <h2 class="card-title">Deepgram 流式语音识别</h2>
+              <h2 class="card-title">Deepgram 语音识别（ASR · 需联网）</h2>
             </div>
+            <p class="muted" style="margin:0;">负责将教室英文语音实时转写为英文字幕，独立于下方的文本翻译引擎。</p>
             <label class="field-label">API Key（仅加密保存于本机浏览器）</label>
             <div class="input-group">
               <input id="setDgKey" type="password" class="input mono-input" placeholder="粘贴你的 Deepgram API Key">
@@ -300,46 +305,69 @@
           <div class="card settings-card">
             <div class="card-head">
               <span class="step-index">02</span>
-              <h2 class="card-title">翻译引擎与术语增强</h2>
+              <h2 class="card-title">文本翻译（主备 LLM 容灾 + 术语保护）</h2>
             </div>
             <div class="mode-stack">
               <label class="radio-card">
                 <input type="radio" name="transMode" value="AUTO">
                 <div>
-                  <strong>智能混合（推荐）</strong>
-                  <small class="muted">优先 AI 大模型 + 术语表，留空或异常自动降级免费直译</small>
+                  <strong>智能主备容灾（推荐）</strong>
+                  <small class="muted">优先主力 LLM → 备用 LLM → 行内术语保护免费直译</small>
                 </div>
               </label>
               <label class="radio-card">
                 <input type="radio" name="transMode" value="LLM_ONLY">
                 <div>
                   <strong>仅 AI 大模型</strong>
-                  <small class="muted">只使用 OpenAI 兼容接口（最高学术术语精度）</small>
+                  <small class="muted">只用主力/备用 LLM 翻译（最高专业术语精度）</small>
                 </div>
               </label>
               <label class="radio-card">
-                <input type="radio" name="transMode" value="FREE_FALLBACK">
+                <input type="radio" name="transMode" value="FREE_SHIELDED">
                 <div>
-                  <strong>仅免费直译 + 术语注释</strong>
-                  <small class="muted">无需 LLM Key（MyMemory 接口 + 词库后注释）</small>
+                  <strong>免 Key 直译 + 行内术语保护</strong>
+                  <small class="muted">无需 LLM Key，通过占位符保护把专业词自然嵌入译文</small>
                 </div>
               </label>
             </div>
 
-            <label class="field-label">LLM 快捷预设（OpenAI 兼容）</label>
+            <label class="field-label">主力 LLM 预设（OpenAI 兼容）</label>
             <div id="llmPresetRow" class="chip-scroll"></div>
 
-            <label class="field-label">Base URL</label>
+            <label class="field-label">主力 Base URL</label>
             <input id="setLlmUrl" type="url" class="input mono-input" placeholder="https://api.deepseek.com/v1">
-            <label class="field-label">模型名称</label>
+            <label class="field-label">主力模型名称</label>
             <input id="setLlmModel" type="text" class="input mono-input" placeholder="deepseek-chat">
-            <label class="field-label">LLM API Key（可选）</label>
+            <label class="field-label">主力 LLM API Key（可选）</label>
             <div class="input-group">
-              <input id="setLlmKey" type="password" class="input mono-input" placeholder="留空自动降级免费直译">
+              <input id="setLlmKey" type="password" class="input mono-input" placeholder="留空自动走备用或术语保护直译">
               <button id="btnToggleLlmKey" class="icon-btn" aria-label="显示或隐藏 Key"></button>
             </div>
-            <button id="btnTestLlm" class="btn btn-outline btn-full">测试 EE/EV 专业句翻译</button>
+            <button id="btnTestLlm" class="btn btn-outline btn-full">测试主力 EE/EV 专业句翻译</button>
             <div id="testLlmResult" class="test-result"></div>
+
+            <div class="divider-line"></div>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">启用备用 LLM 容灾线路</div>
+                <small class="muted">主力超时（12s）或报错时自动无感切换</small>
+              </div>
+              <input id="setBackupEnabled" type="checkbox" class="toggle">
+            </label>
+            <div id="backupLlmPanel" class="backup-panel hidden">
+              <div id="backupPresetRow" class="chip-scroll"></div>
+              <label class="field-label">备用 Base URL</label>
+              <input id="setBackupUrl" type="url" class="input mono-input" placeholder="https://open.bigmodel.cn/api/paas/v4">
+              <label class="field-label">备用模型名称</label>
+              <input id="setBackupModel" type="text" class="input mono-input" placeholder="glm-4-flash">
+              <label class="field-label">备用 LLM API Key</label>
+              <div class="input-group">
+                <input id="setBackupKey" type="password" class="input mono-input" placeholder="粘贴备用 LLM API Key">
+                <button id="btnToggleBackupKey" class="icon-btn" aria-label="显示或隐藏 Key"></button>
+              </div>
+              <button id="btnTestBackupLlm" class="btn btn-outline btn-full">测试备用线路</button>
+              <div id="testBackupLlmResult" class="test-result"></div>
+            </div>
           </div>
 
           <div class="card settings-card">

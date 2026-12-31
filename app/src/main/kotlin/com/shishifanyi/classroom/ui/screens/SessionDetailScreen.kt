@@ -2,6 +2,7 @@ package com.shishifanyi.classroom.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,10 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -55,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shishifanyi.classroom.data.db.TranscriptSegmentEntity
 import com.shishifanyi.classroom.export.ExportFormat
 import com.shishifanyi.classroom.export.LectureExporter
+import com.shishifanyi.classroom.translation.GlossaryMatcher
 import com.shishifanyi.classroom.translation.MatchedTermRef
 import com.shishifanyi.classroom.ui.MainViewModel
 import com.shishifanyi.classroom.ui.theme.CinemaSecondary
@@ -71,6 +75,7 @@ fun SessionDetailScreen(
     val segments by viewModel.observeSessionSegments(sessionId).collectAsStateWithLifecycle(initialValue = emptyList())
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val summarizing by viewModel.summaryGenerating.collectAsStateWithLifecycle()
+    val polishingProgress by viewModel.polishingProgress.collectAsStateWithLifecycle()
 
     var starredOnly by remember { mutableStateOf(false) }
     var showExportMenu by remember { mutableStateOf(false) }
@@ -80,6 +85,9 @@ fun SessionDetailScreen(
     var noteDraft by remember { mutableStateOf("") }
     var inspectedTerm by remember { mutableStateOf<MatchedTermRef?>(null) }
 
+    val degradedCount = remember(segments) {
+        segments.count { GlossaryMatcher.isDegradedSegment(it) }
+    }
     val displayed = remember(segments, starredOnly) {
         if (starredOnly) segments.filter { it.isStarred } else segments
     }
@@ -145,7 +153,9 @@ fun SessionDetailScreen(
         ) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -160,9 +170,27 @@ fun SessionDetailScreen(
                         leadingIcon = {
                             Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(15.dp), tint = CinemaSecondary)
                         },
-                        label = { Text("仅看重点 (${segments.count { it.isStarred }})") }
+                        label = { Text("重点 (${segments.count { it.isStarred }})") }
                     )
-                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        enabled = s != null && segments.isNotEmpty() && polishingProgress == null,
+                        onClick = {
+                            if (s != null) {
+                                viewModel.batchPolishSession(s, onlyDegraded = degradedCount > 0)
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (polishingProgress != null) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(5.dp))
+                            Text("精译中 $polishingProgress")
+                        } else {
+                            Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(15.dp), tint = CinemaSecondary)
+                            Spacer(Modifier.width(5.dp))
+                            Text(if (degradedCount > 0) "一键精译 ($degradedCount)" else "全课精译")
+                        }
+                    }
                     OutlinedButton(
                         enabled = s != null && segments.isNotEmpty() && !summarizing,
                         onClick = { if (s != null) viewModel.generateSummary(s, segments) },

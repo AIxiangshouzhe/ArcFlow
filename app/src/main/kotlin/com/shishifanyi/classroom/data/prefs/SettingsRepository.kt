@@ -15,9 +15,9 @@ import kotlinx.coroutines.flow.map
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "volt_caption_settings")
 
 enum class TranslationMode(val label: String, val description: String) {
-    AUTO("智能混合（推荐）", "优先使用 AI 大模型 + 术语表，无 Key 或断网时自动降级到本机 ML Kit 离线翻译"),
-    LLM_ONLY("仅 AI 大模型", "只用 OpenAI 兼容接口翻译（适合精准学术术语）"),
-    MLKIT_OFFLINE("仅本机离线", "使用 Google ML Kit 端侧模型 + 术语后注释，零额外费用")
+    AUTO("智能主备容灾（推荐）", "优先主力 LLM → 备用 LLM → 行内术语保护免费直译"),
+    LLM_ONLY("仅 AI 大模型", "只用主力/备用 LLM 翻译（最高专业术语精度）"),
+    FREE_SHIELDED("免 Key 直译 + 行内术语保护", "无需 LLM Key，通过占位符保护将专业词自然嵌入译文")
 }
 
 data class LlmPreset(
@@ -30,7 +30,10 @@ data class LlmPreset(
 val LLM_PRESETS = listOf(
     LlmPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
     LlmPreset("qwen", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-turbo"),
+    LlmPreset("zhipu", "智谱 GLM Flash", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"),
+    LlmPreset("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "Qwen/Qwen2.5-7B-Instruct"),
     LlmPreset("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash"),
+    LlmPreset("groq", "Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
     LlmPreset("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
     LlmPreset("custom", "自定义", "", "")
 )
@@ -44,6 +47,10 @@ data class AppSettings(
     val llmBaseUrl: String = "https://api.deepseek.com/v1",
     val llmApiKey: String = "",
     val llmModel: String = "deepseek-chat",
+    val backupLlmEnabled: Boolean = false,
+    val backupLlmBaseUrl: String = "https://open.bigmodel.cn/api/paas/v4",
+    val backupLlmApiKey: String = "",
+    val backupLlmModel: String = "glm-4-flash",
     val activeCourseId: Long = 1L,
     val agcEnabled: Boolean = true,
     val fontSizeSp: Int = 18,
@@ -62,6 +69,10 @@ class SettingsRepository(private val context: Context) {
         val LLM_BASE_URL = stringPreferencesKey("llm_base_url")
         val LLM_API_KEY = stringPreferencesKey("llm_api_key")
         val LLM_MODEL = stringPreferencesKey("llm_model")
+        val BACKUP_LLM_ENABLED = booleanPreferencesKey("backup_llm_enabled")
+        val BACKUP_LLM_BASE_URL = stringPreferencesKey("backup_llm_base_url")
+        val BACKUP_LLM_API_KEY = stringPreferencesKey("backup_llm_api_key")
+        val BACKUP_LLM_MODEL = stringPreferencesKey("backup_llm_model")
         val ACTIVE_COURSE_ID = longPreferencesKey("active_course_id")
         val AGC_ENABLED = booleanPreferencesKey("agc_enabled")
         val FONT_SIZE_SP = intPreferencesKey("font_size_sp")
@@ -71,7 +82,10 @@ class SettingsRepository(private val context: Context) {
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val modeRaw = prefs[Keys.TRANSLATION_MODE] ?: TranslationMode.AUTO.name
-        val mode = runCatching { TranslationMode.valueOf(modeRaw) }.getOrDefault(TranslationMode.AUTO)
+        val mode = when (modeRaw) {
+            "MLKIT_OFFLINE", "FREE_FALLBACK" -> TranslationMode.FREE_SHIELDED
+            else -> runCatching { TranslationMode.valueOf(modeRaw) }.getOrDefault(TranslationMode.AUTO)
+        }
         AppSettings(
             deepgramApiKey = prefs[Keys.DEEPGRAM_API_KEY].orEmpty(),
             deepgramModel = prefs[Keys.DEEPGRAM_MODEL] ?: "nova-3",
@@ -81,6 +95,10 @@ class SettingsRepository(private val context: Context) {
             llmBaseUrl = prefs[Keys.LLM_BASE_URL] ?: "https://api.deepseek.com/v1",
             llmApiKey = prefs[Keys.LLM_API_KEY].orEmpty(),
             llmModel = prefs[Keys.LLM_MODEL] ?: "deepseek-chat",
+            backupLlmEnabled = prefs[Keys.BACKUP_LLM_ENABLED] ?: false,
+            backupLlmBaseUrl = prefs[Keys.BACKUP_LLM_BASE_URL] ?: "https://open.bigmodel.cn/api/paas/v4",
+            backupLlmApiKey = prefs[Keys.BACKUP_LLM_API_KEY].orEmpty(),
+            backupLlmModel = prefs[Keys.BACKUP_LLM_MODEL] ?: "glm-4-flash",
             activeCourseId = prefs[Keys.ACTIVE_COURSE_ID] ?: 1L,
             agcEnabled = prefs[Keys.AGC_ENABLED] ?: true,
             fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 18).coerceIn(14, 28),
@@ -114,6 +132,20 @@ class SettingsRepository(private val context: Context) {
             baseUrl?.let { prefs[Keys.LLM_BASE_URL] = it.trim().trimEnd('/') }
             apiKey?.let { prefs[Keys.LLM_API_KEY] = it.trim() }
             model?.let { prefs[Keys.LLM_MODEL] = it.trim() }
+        }
+    }
+
+    suspend fun updateBackupTranslation(
+        enabled: Boolean? = null,
+        baseUrl: String? = null,
+        apiKey: String? = null,
+        model: String? = null
+    ) {
+        context.settingsDataStore.edit { prefs ->
+            enabled?.let { prefs[Keys.BACKUP_LLM_ENABLED] = it }
+            baseUrl?.let { prefs[Keys.BACKUP_LLM_BASE_URL] = it.trim().trimEnd('/') }
+            apiKey?.let { prefs[Keys.BACKUP_LLM_API_KEY] = it.trim() }
+            model?.let { prefs[Keys.BACKUP_LLM_MODEL] = it.trim() }
         }
     }
 

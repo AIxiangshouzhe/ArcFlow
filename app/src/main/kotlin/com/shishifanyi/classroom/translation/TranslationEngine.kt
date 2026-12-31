@@ -1,18 +1,10 @@
 package com.shishifanyi.classroom.translation
 
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.common.model.RemoteModelManager
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.TranslateRemoteModel
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
 import com.shishifanyi.classroom.data.db.TermEntity
 import com.shishifanyi.classroom.data.db.TranscriptSegmentEntity
 import com.shishifanyi.classroom.data.prefs.AppSettings
 import com.shishifanyi.classroom.data.prefs.TranslationMode
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -25,6 +17,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -51,7 +44,15 @@ data class ExtractedTermCandidate(
 )
 
 class OpenAiCompatibleTranslator {
-    private val client = OkHttpClient.Builder()
+    // Fast client for real-time single-sentence classroom translation
+    private val liveClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    // Longer client for batch extraction and lecture summary generation
+    private val batchClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
@@ -89,8 +90,9 @@ class OpenAiCompatibleTranslator {
         val contextBlock = if (recentContext.isEmpty()) {
             "（开场第一句）"
         } else {
-            recentContext.takeLast(4).mapIndexed { idx, turn ->
-                "[前${recentContext.takeLast(4).size - idx}句] EN: ${turn.english}\nZH: ${turn.chinese}"
+            val tail = recentContext.takeLast(4)
+            tail.mapIndexed { idx, turn ->
+                "[前${tail.size - idx}句] EN: ${turn.english}\nZH: ${turn.chinese}"
             }.joinToString("\n")
         }
 
@@ -116,6 +118,7 @@ class OpenAiCompatibleTranslator {
         """.trimIndent()
 
         callChatCompletion(
+            client = liveClient,
             baseUrl = baseUrl,
             apiKey = apiKey,
             model = model,
@@ -151,7 +154,7 @@ class OpenAiCompatibleTranslator {
         apiKey: String,
         model: String
     ): Result<List<ExtractedTermCandidate>> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写 LLM API Key"))
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写主力 LLM API Key"))
         val systemPrompt = """
             你是电气工程与电动汽车专业的助教。请从用户粘贴的课件/PPT/大纲文本中，提取最值得在课堂实时语音识别和翻译中重点保护的专业术语（最多 25 条）。
             请严格返回 JSON 数组，不要包含 Markdown 代码块或任何解释。格式如下：
@@ -161,6 +164,7 @@ class OpenAiCompatibleTranslator {
         val userPrompt = "课程：$courseName\n\n课件文本：\n${slideText.take(6000)}"
 
         callChatCompletion(
+            client = batchClient,
             baseUrl = baseUrl,
             apiKey = apiKey,
             model = model,
@@ -192,7 +196,7 @@ class OpenAiCompatibleTranslator {
         apiKey: String,
         model: String
     ): Result<String> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写 LLM API Key"))
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写主力 LLM API Key"))
         if (segments.isEmpty()) return@withContext Result.failure(IllegalStateException("本节课暂无转写内容"))
 
         val transcriptSample = segments.joinToString("\n") { seg ->
@@ -213,6 +217,7 @@ class OpenAiCompatibleTranslator {
         val userPrompt = "课程：$courseName\n标题：$sessionTitle\n\n课堂记录：\n$transcriptSample"
 
         callChatCompletion(
+            client = batchClient,
             baseUrl = baseUrl,
             apiKey = apiKey,
             model = model,
@@ -223,6 +228,7 @@ class OpenAiCompatibleTranslator {
     }
 
     private fun callChatCompletion(
+        client: OkHttpClient,
         baseUrl: String,
         apiKey: String,
         model: String,
@@ -256,8 +262,7 @@ class OpenAiCompatibleTranslator {
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                val snippet = body.take(200)
-                error("LLM 请求失败 (HTTP ${resp.code}): $snippet")
+                error("LLM 请求失败 (HTTP ${resp.code}): ${body.take(180)}")
             }
             val root = json.parseToJsonElement(body).jsonObject
             val choices: JsonArray = root["choices"]?.jsonArray ?: error("LLM 响应缺少 choices")
@@ -269,61 +274,95 @@ class OpenAiCompatibleTranslator {
     }
 }
 
-class MlKitFallbackTranslator {
-    @Volatile
-    private var translator: Translator? = null
+/**
+ * Zero-key fallback translator using MyMemory wrapped with inline placeholder term shielding
+ * so critical EE/EV terminology flows naturally inside the translated Chinese sentence.
+ */
+class FreeInlineTranslator {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
 
-    @Volatile
-    private var modelDownloaded: Boolean = false
+    private val json = Json { ignoreUnknownKeys = true }
 
-    private fun getOrCreateTranslator(): Translator {
-        return translator ?: synchronized(this) {
-            translator ?: Translation.getClient(
-                TranslatorOptions.Builder()
-                    .setSourceLanguage(TranslateLanguage.ENGLISH)
-                    .setTargetLanguage(TranslateLanguage.CHINESE)
-                    .build()
-            ).also { translator = it }
-        }
-    }
-
-    suspend fun isModelDownloaded(): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val model = TranslateRemoteModel.Builder(TranslateLanguage.CHINESE).build()
-            val downloaded = RemoteModelManager.getInstance().isModelDownloaded(model).await()
-            modelDownloaded = downloaded
-            downloaded
-        }.getOrDefault(false)
-    }
-
-    /** Downloads EN->ZH model on cellular or Wi-Fi so campus classrooms always work. */
-    suspend fun downloadModel(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val conditions = DownloadConditions.Builder().build()
-            getOrCreateTranslator().downloadModelIfNeeded(conditions).await()
-            modelDownloaded = true
-        }
-    }
-
-    suspend fun translate(englishText: String, matchedTerms: List<TermEntity>): Result<String> =
+    suspend fun translate(englishText: String, glossary: List<TermEntity>): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val t = getOrCreateTranslator()
-                if (!modelDownloaded) {
-                    val conditions = DownloadConditions.Builder().build()
-                    t.downloadModelIfNeeded(conditions).await()
-                    modelDownloaded = true
+                val shielded = GlossaryMatcher.shieldTerms(englishText, glossary)
+                val url = "https://api.mymemory.translated.net/get".toHttpUrl().newBuilder()
+                    .addQueryParameter("q", shielded.maskedText.take(480))
+                    .addQueryParameter("langpair", "en|zh-CN")
+                    .build()
+
+                val req = Request.Builder().url(url).get().build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        error("免费翻译接口异常 (HTTP ${resp.code})")
+                    }
+                    val root = json.parseToJsonElement(body).jsonObject
+                    val translated = root["responseData"]?.jsonObject?.get("translatedText")?.jsonPrimitive?.content
+                        .orEmpty()
+                    if (translated.isBlank()) error("免费翻译返回为空")
+                    GlossaryMatcher.restoreTerms(translated, shielded)
                 }
-                val baseZh = t.translate(englishText).await()
-                GlossaryMatcher.annotateForOfflineTranslation(baseZh, matchedTerms)
             }
         }
 }
 
 class HybridTranslationCoordinator(
     val llmTranslator: OpenAiCompatibleTranslator = OpenAiCompatibleTranslator(),
-    val mlKitTranslator: MlKitFallbackTranslator = MlKitFallbackTranslator()
+    val freeTranslator: FreeInlineTranslator = FreeInlineTranslator()
 ) {
+    private suspend fun tryPrimaryThenBackupLlm(
+        englishText: String,
+        courseName: String,
+        matchedTerms: List<TermEntity>,
+        recentContext: List<BilingualTurn>,
+        settings: AppSettings
+    ): Pair<TranslationOutcome?, String?> {
+        var lastError: String? = null
+
+        if (settings.llmApiKey.isNotBlank()) {
+            val primary = llmTranslator.translate(
+                englishText = englishText,
+                courseName = courseName,
+                matchedTerms = matchedTerms,
+                recentContext = recentContext,
+                baseUrl = settings.llmBaseUrl,
+                apiKey = settings.llmApiKey,
+                model = settings.llmModel
+            )
+            if (primary.isSuccess) {
+                return TranslationOutcome(
+                    primary.getOrThrow(),
+                    settings.llmModel.ifBlank { "主力 LLM" }
+                ) to null
+            }
+            lastError = primary.exceptionOrNull()?.message
+        }
+
+        if (settings.backupLlmEnabled && settings.backupLlmApiKey.isNotBlank()) {
+            val backup = llmTranslator.translate(
+                englishText = englishText,
+                courseName = courseName,
+                matchedTerms = matchedTerms,
+                recentContext = recentContext,
+                baseUrl = settings.backupLlmBaseUrl,
+                apiKey = settings.backupLlmApiKey,
+                model = settings.backupLlmModel
+            )
+            if (backup.isSuccess) {
+                val label = "备·${settings.backupLlmModel.ifBlank { "LLM" }}"
+                return TranslationOutcome(backup.getOrThrow(), label) to null
+            }
+            lastError = backup.exceptionOrNull()?.message ?: lastError
+        }
+
+        return null to lastError
+    }
+
     suspend fun translateSegment(
         englishText: String,
         courseName: String,
@@ -332,76 +371,47 @@ class HybridTranslationCoordinator(
         settings: AppSettings
     ): TranslationOutcome {
         return when (settings.translationMode) {
-            TranslationMode.MLKIT_OFFLINE -> {
-                mlKitTranslator.translate(englishText, matchedTerms).fold(
-                    onSuccess = { TranslationOutcome(it, "ML Kit 离线") },
+            TranslationMode.FREE_SHIELDED -> {
+                freeTranslator.translate(englishText, matchedTerms).fold(
+                    onSuccess = { TranslationOutcome(it, "免费直译") },
                     onFailure = {
-                        val hint = GlossaryMatcher.annotateForOfflineTranslation("", matchedTerms)
-                        TranslationOutcome("（离线翻译不可用：${it.message}）$hint", "离线失败", true)
+                        TranslationOutcome("（免费翻译暂不可用：${it.message?.take(60)}，可稍后点重译或一键精译）", "翻译失败", true)
                     }
                 )
             }
             TranslationMode.LLM_ONLY -> {
-                if (settings.llmApiKey.isBlank()) {
-                    TranslationOutcome("（请先在设置中填写 LLM API Key，或切换为智能混合/本机离线）", "未配置", true)
-                } else {
-                    llmTranslator.translate(
-                        englishText = englishText,
-                        courseName = courseName,
-                        matchedTerms = matchedTerms,
-                        recentContext = recentContext,
-                        baseUrl = settings.llmBaseUrl,
-                        apiKey = settings.llmApiKey,
-                        model = settings.llmModel
-                    ).fold(
-                        onSuccess = { TranslationOutcome(it, settings.llmModel.ifBlank { "LLM" }) },
-                        onFailure = {
-                            TranslationOutcome("（LLM 翻译失败：${it.message?.take(80)}，可点重译）", "LLM 失败", true)
-                        }
-                    )
+                val hasAnyKey = settings.llmApiKey.isNotBlank() ||
+                    (settings.backupLlmEnabled && settings.backupLlmApiKey.isNotBlank())
+                if (!hasAnyKey) {
+                    return TranslationOutcome("（请先在设置中填写主力或备用 LLM API Key）", "未配置", true)
                 }
+                val (okOutcome, err) = tryPrimaryThenBackupLlm(
+                    englishText, courseName, matchedTerms, recentContext, settings
+                )
+                okOutcome ?: TranslationOutcome("（LLM 翻译失败：${err?.take(70)}，可点重译）", "LLM 失败", true)
             }
             TranslationMode.AUTO -> {
-                if (settings.llmApiKey.isNotBlank()) {
-                    val llmResult = llmTranslator.translate(
-                        englishText = englishText,
-                        courseName = courseName,
-                        matchedTerms = matchedTerms,
-                        recentContext = recentContext,
-                        baseUrl = settings.llmBaseUrl,
-                        apiKey = settings.llmApiKey,
-                        model = settings.llmModel
-                    )
-                    if (llmResult.isSuccess) {
-                        return TranslationOutcome(
-                            llmResult.getOrThrow(),
-                            settings.llmModel.ifBlank { "LLM" }
+                val hasAnyKey = settings.llmApiKey.isNotBlank() ||
+                    (settings.backupLlmEnabled && settings.backupLlmApiKey.isNotBlank())
+                val (okOutcome, lastError) = tryPrimaryThenBackupLlm(
+                    englishText, courseName, matchedTerms, recentContext, settings
+                )
+                if (okOutcome != null) return okOutcome
+
+                freeTranslator.translate(englishText, matchedTerms).fold(
+                    onSuccess = {
+                        val label = if (hasAnyKey) "降级直译" else "免费直译"
+                        TranslationOutcome(it, label, false)
+                    },
+                    onFailure = { freeErr ->
+                        val reason = lastError ?: freeErr.message
+                        TranslationOutcome(
+                            "（翻译暂失败：${reason?.take(60)}，可稍后一键精译）",
+                            "翻译失败",
+                            true
                         )
                     }
-                    // Automatic graceful degradation to ML Kit on LLM error
-                    mlKitTranslator.translate(englishText, matchedTerms).fold(
-                        onSuccess = { TranslationOutcome(it, "ML Kit 降级", false) },
-                        onFailure = {
-                            TranslationOutcome(
-                                "（翻译失败：${llmResult.exceptionOrNull()?.message?.take(60)}）",
-                                "翻译失败",
-                                true
-                            )
-                        }
-                    )
-                } else {
-                    mlKitTranslator.translate(englishText, matchedTerms).fold(
-                        onSuccess = { TranslationOutcome(it, "ML Kit 离线") },
-                        onFailure = {
-                            val hint = GlossaryMatcher.annotateForOfflineTranslation("", matchedTerms)
-                            TranslationOutcome(
-                                "（离线模型未就绪：${it.message?.take(60)}，请在设置下载模型或填 LLM Key）$hint",
-                                "待配置",
-                                true
-                            )
-                        }
-                    )
-                }
+                )
             }
         }
     }

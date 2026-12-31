@@ -9,7 +9,10 @@ const SETTINGS_KEY = "arcflow_settings_v1";
 export const LLM_PRESETS = [
   { id: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
   { id: "qwen", name: "通义千问", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-turbo" },
+  { id: "zhipu", name: "智谱 GLM Flash", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
+  { id: "siliconflow", name: "硅基流动", baseUrl: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen2.5-7B-Instruct" },
   { id: "gemini", name: "Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.0-flash" },
+  { id: "groq", name: "Groq", baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
   { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
   { id: "custom", name: "自定义", baseUrl: "", model: "" },
 ];
@@ -19,10 +22,14 @@ export const DEFAULT_SETTINGS = {
   deepgramModel: "nova-3",
   endpointingMs: 500,
   utteranceEndMs: 1200,
-  translationMode: "AUTO", // AUTO | LLM_ONLY | FREE_FALLBACK
+  translationMode: "AUTO", // AUTO | LLM_ONLY | FREE_SHIELDED
   llmBaseUrl: "https://api.deepseek.com/v1",
   llmApiKey: "",
   llmModel: "deepseek-chat",
+  backupLlmEnabled: false,
+  backupLlmBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
+  backupLlmApiKey: "",
+  backupLlmModel: "glm-4-flash",
   activeCourseId: 1,
   agcEnabled: true,
   fontSizePx: 17,
@@ -34,7 +41,11 @@ export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    if (parsed.translationMode === "FREE_FALLBACK" || parsed.translationMode === "MLKIT_OFFLINE") {
+      parsed.translationMode = "FREE_SHIELDED";
+    }
+    return { ...DEFAULT_SETTINGS, ...parsed };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

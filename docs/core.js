@@ -465,6 +465,60 @@ export function matchGlossary(text, glossary) {
   return { matchedTerms: Array.from(matched.values()), spans };
 }
 
+export function shieldTerms(text, glossary) {
+  const matchResult = matchGlossary(text, glossary);
+  if (!matchResult.spans.length) {
+    return { maskedText: text, replacements: {}, matchedTerms: [] };
+  }
+  let masked = "";
+  const replacements = {};
+  let cursor = 0;
+  matchResult.spans.forEach((span, idx) => {
+    if (span.start > cursor) masked += text.slice(cursor, span.start);
+    const token = `ARCX${idx}X`;
+    replacements[idx] = span.term.keepEnglish
+      ? `${span.term.chineseTranslation}（${span.term.englishTerm}）`
+      : span.term.chineseTranslation;
+    masked += token;
+    cursor = span.end;
+  });
+  if (cursor < text.length) masked += text.slice(cursor);
+  return { maskedText: masked, replacements, matchedTerms: matchResult.matchedTerms };
+}
+
+export function restoreTerms(translated, shielded) {
+  const keys = Object.keys(shielded.replacements || {});
+  if (!keys.length) return (translated || "").trim();
+  const restored = new Set();
+  let result = String(translated || "").replace(/\bARCX(\d+)X\b/gi, (m, idStr) => {
+    const val = shielded.replacements[Number(idStr)];
+    if (val != null) {
+      restored.add(String(idStr));
+      return val;
+    }
+    return m;
+  });
+  result = result
+    .replace(/([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5（])/g, "$1$2")
+    .replace(/(）)\s+([\u4e00-\u9fa5])/g, "$1$2")
+    .trim();
+
+  const missed = [];
+  for (const k of keys) {
+    if (!restored.has(String(k))) {
+      const val = shielded.replacements[k];
+      if (!missed.includes(val)) missed.push(val);
+    }
+  }
+  return missed.length ? `${result}（含术语：${missed.join("、")}）` : result;
+}
+
+export function isDegradedSegment(seg) {
+  const eng = seg?.translationEngine || "";
+  if (!eng) return !seg?.chineseText || seg.chineseText === "翻译中…";
+  return /免费|降级|失败|离线|待配置|未配置/.test(eng);
+}
+
 export function annotateForFallbackTranslation(baseChinese, matchedTerms) {
   if (!matchedTerms || matchedTerms.length === 0) return baseChinese;
   const hint = matchedTerms

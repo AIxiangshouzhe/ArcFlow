@@ -365,7 +365,7 @@ fun LiveClassroomScreen(
                         ) {
                             ReadinessPill("Deepgram Nova-3", MaterialTheme.colorScheme.primary)
                             ReadinessPill("124 条 EE/EV 术语", CinemaSecondary)
-                            ReadinessPill("离线兜底就绪", CinemaSuccess)
+                            ReadinessPill("主备 LLM 容灾", CinemaSuccess)
                         }
                     }
                 }
@@ -799,6 +799,21 @@ fun TranscriptCard(
                                     text = segment.translationEngine,
                                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (GlossaryMatcher.isDegradedSegment(segment)) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = CinemaSecondary.copy(alpha = 0.14f),
+                                border = BorderStroke(0.8.dp, CinemaSecondary.copy(alpha = 0.32f))
+                            ) {
+                                Text(
+                                    text = "待精译",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                                    color = CinemaSecondary,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }

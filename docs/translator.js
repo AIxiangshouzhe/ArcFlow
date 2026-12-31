@@ -1,26 +1,51 @@
-// Hybrid translator: OpenAI-compatible LLM with EE/EV glossary injection
-// + zero-key MyMemory online fallback with deterministic glossary annotation.
+// Dual-LLM failover translator with EE/EV glossary injection
+// + inline placeholder term shielding for zero-key free fallback (MyMemory).
 
-import { annotateForFallbackTranslation, matchGlossary } from "./core.js";
+import { matchGlossary, restoreTerms, shieldTerms } from "./core.js";
 
-async function callChatCompletion({ baseUrl, apiKey, model, systemPrompt, userPrompt, temperature = 0.2 }) {
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err.name === "AbortError") throw new Error(`请求超时 (${Math.round(timeoutMs / 1000)}s)`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callChatCompletion({
+  baseUrl,
+  apiKey,
+  model,
+  systemPrompt,
+  userPrompt,
+  temperature = 0.2,
+  timeoutMs = 12000,
+}) {
   const endpoint = `${(baseUrl || "").trim().replace(/\/+$/, "")}/chat/completions`;
-  const resp = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey.trim()}`,
+  const resp = await fetchWithTimeout(
+    endpoint,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model: (model || "deepseek-chat").trim(),
+        temperature,
+        stream: false,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+      }),
     },
-    body: JSON.stringify({
-      model: (model || "deepseek-chat").trim(),
-      temperature,
-      stream: false,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-    }),
-  });
+    timeoutMs
+  );
   const bodyText = await resp.text();
   if (!resp.ok) {
     throw new Error(`LLM 请求失败 (HTTP ${resp.status}): ${bodyText.slice(0, 180)}`);
@@ -81,56 +106,24 @@ export async function translateWithLlm({
     englishText,
   ].join("\n");
 
-  return callChatCompletion({ baseUrl, apiKey, model, systemPrompt, userPrompt, temperature: 0.2 });
+  return callChatCompletion({ baseUrl, apiKey, model, systemPrompt, userPrompt, temperature: 0.2, timeoutMs: 12000 });
 }
 
-export async function translateWithFreeFallback(englishText, matchedTerms) {
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(englishText.slice(0, 480))}&langpair=en|zh-CN`;
-  const resp = await fetch(url);
+export async function translateWithFreeShielded(englishText, matchedTerms) {
+  const shielded = shieldTerms(englishText, matchedTerms);
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+    shielded.maskedText.slice(0, 480)
+  )}&langpair=en|zh-CN`;
+  const resp = await fetchWithTimeout(url, { method: "GET" }, 10000);
   if (!resp.ok) throw new Error(`免费翻译接口异常 (HTTP ${resp.status})`);
   const data = await resp.json();
   const translated = data?.responseData?.translatedText || "";
   if (!translated) throw new Error("免费翻译返回为空");
-  return annotateForFallbackTranslation(translated, matchedTerms);
+  return restoreTerms(translated, shielded);
 }
 
-export async function translateSegment({ englishText, courseName, matchedTerms, recentContext, settings }) {
-  const mode = settings.translationMode || "AUTO";
-
-  if (mode === "FREE_FALLBACK") {
-    try {
-      const zh = await translateWithFreeFallback(englishText, matchedTerms);
-      return { chineseText: zh, engineLabel: "免费直译+术语", isError: false };
-    } catch (err) {
-      return {
-        chineseText: annotateForFallbackTranslation(`（翻译暂不可用：${err.message}）`, matchedTerms),
-        engineLabel: "失败",
-        isError: true,
-      };
-    }
-  }
-
-  if (mode === "LLM_ONLY") {
-    if (!settings.llmApiKey?.trim()) {
-      return { chineseText: "（请先在设置填写 LLM API Key，或切换到智能混合模式）", engineLabel: "未配置", isError: true };
-    }
-    try {
-      const zh = await translateWithLlm({
-        englishText,
-        courseName,
-        matchedTerms,
-        recentContext,
-        baseUrl: settings.llmBaseUrl,
-        apiKey: settings.llmApiKey,
-        model: settings.llmModel,
-      });
-      return { chineseText: zh, engineLabel: settings.llmModel || "LLM", isError: false };
-    } catch (err) {
-      return { chineseText: `（LLM 失败：${err.message.slice(0, 80)}，可点重译）`, engineLabel: "LLM 失败", isError: true };
-    }
-  }
-
-  // AUTO: LLM first -> graceful fallback to free MyMemory + deterministic glossary annotation
+async function tryPrimaryThenBackupLlm({ englishText, courseName, matchedTerms, recentContext, settings }) {
+  let lastError = null;
   if (settings.llmApiKey?.trim()) {
     try {
       const zh = await translateWithLlm({
@@ -142,23 +135,91 @@ export async function translateSegment({ englishText, courseName, matchedTerms, 
         apiKey: settings.llmApiKey,
         model: settings.llmModel,
       });
-      return { chineseText: zh, engineLabel: settings.llmModel || "LLM", isError: false };
-    } catch {
-      // fall through to free fallback
+      return { outcome: { chineseText: zh, engineLabel: settings.llmModel || "主力 LLM", isError: false }, error: null };
+    } catch (err) {
+      lastError = err.message;
+    }
+  }
+  if (settings.backupLlmEnabled && settings.backupLlmApiKey?.trim()) {
+    try {
+      const zh = await translateWithLlm({
+        englishText,
+        courseName,
+        matchedTerms,
+        recentContext,
+        baseUrl: settings.backupLlmBaseUrl,
+        apiKey: settings.backupLlmApiKey,
+        model: settings.backupLlmModel,
+      });
+      return {
+        outcome: { chineseText: zh, engineLabel: `备·${settings.backupLlmModel || "LLM"}`, isError: false },
+        error: null,
+      };
+    } catch (err) {
+      lastError = err.message || lastError;
+    }
+  }
+  return { outcome: null, error: lastError };
+}
+
+export async function translateSegment({ englishText, courseName, matchedTerms, recentContext, settings }) {
+  const mode = settings.translationMode || "AUTO";
+
+  if (mode === "FREE_SHIELDED") {
+    try {
+      const zh = await translateWithFreeShielded(englishText, matchedTerms);
+      return { chineseText: zh, engineLabel: "免费直译", isError: false };
+    } catch (err) {
+      return {
+        chineseText: `（免费翻译暂不可用：${err.message.slice(0, 60)}，可稍后一键精译）`,
+        engineLabel: "翻译失败",
+        isError: true,
+      };
     }
   }
 
-  try {
-    const zh = await translateWithFreeFallback(englishText, matchedTerms);
+  if (mode === "LLM_ONLY") {
+    const hasAnyKey = Boolean(
+      settings.llmApiKey?.trim() || (settings.backupLlmEnabled && settings.backupLlmApiKey?.trim())
+    );
+    if (!hasAnyKey) {
+      return { chineseText: "（请先在设置填写主力或备用 LLM API Key）", engineLabel: "未配置", isError: true };
+    }
+    const { outcome, error } = await tryPrimaryThenBackupLlm({
+      englishText,
+      courseName,
+      matchedTerms,
+      recentContext,
+      settings,
+    });
+    if (outcome) return outcome;
     return {
-      chineseText: zh,
-      engineLabel: settings.llmApiKey?.trim() ? "降级直译" : "免费直译+术语",
-      isError: false,
+      chineseText: `（LLM 失败：${(error || "未知错误").slice(0, 70)}，可点重译）`,
+      engineLabel: "LLM 失败",
+      isError: true,
     };
-  } catch (err) {
+  }
+
+  // AUTO: Primary LLM -> Backup LLM -> Inline-shielded free fallback
+  const hasAnyKey = Boolean(
+    settings.llmApiKey?.trim() || (settings.backupLlmEnabled && settings.backupLlmApiKey?.trim())
+  );
+  const { outcome, error } = await tryPrimaryThenBackupLlm({
+    englishText,
+    courseName,
+    matchedTerms,
+    recentContext,
+    settings,
+  });
+  if (outcome) return outcome;
+
+  try {
+    const zh = await translateWithFreeShielded(englishText, matchedTerms);
+    return { chineseText: zh, engineLabel: hasAnyKey ? "降级直译" : "免费直译", isError: false };
+  } catch (freeErr) {
     return {
-      chineseText: annotateForFallbackTranslation(`（翻译失败：${err.message}）`, matchedTerms),
-      engineLabel: "失败",
+      chineseText: `（翻译暂失败：${(error || freeErr.message).slice(0, 60)}，可稍后一键精译）`,
+      engineLabel: "翻译失败",
       isError: true,
     };
   }
@@ -180,7 +241,7 @@ export async function testLlmTranslation({ baseUrl, apiKey, model, glossary }) {
 }
 
 export async function extractTermsFromSlideText({ slideText, courseName, baseUrl, apiKey, model }) {
-  if (!apiKey?.trim()) throw new Error("请先在设置中填写 LLM API Key");
+  if (!apiKey?.trim()) throw new Error("请先在设置中填写主力或备用 LLM API Key");
   const systemPrompt = [
     "你是电气工程与电动汽车专业的助教。请从用户粘贴的课件/PPT/大纲文本中，提取最值得在课堂实时语音识别和翻译中重点保护的专业术语（最多 25 条）。",
     "请严格返回 JSON 数组，不要包含 Markdown 代码块或任何解释。格式如下：",
@@ -194,6 +255,7 @@ export async function extractTermsFromSlideText({ slideText, courseName, baseUrl
     systemPrompt,
     userPrompt: `课程：${courseName}\n\n课件文本：\n${slideText.slice(0, 6000)}`,
     temperature: 0.1,
+    timeoutMs: 45000,
   });
 
   const cleaned = raw.replace(/```json\s*/gi, "").replace(/```/g, "").trim();
@@ -214,7 +276,7 @@ export async function extractTermsFromSlideText({ slideText, courseName, baseUrl
 }
 
 export async function generateLectureSummary({ courseName, sessionTitle, segments, baseUrl, apiKey, model }) {
-  if (!apiKey?.trim()) throw new Error("请先在设置中填写 LLM API Key");
+  if (!apiKey?.trim()) throw new Error("请先在设置中填写主力或备用 LLM API Key");
   if (!segments?.length) throw new Error("本节课暂无转写内容");
 
   const sample = segments
@@ -242,5 +304,6 @@ export async function generateLectureSummary({ courseName, sessionTitle, segment
     systemPrompt,
     userPrompt: `课程：${courseName}\n标题：${sessionTitle}\n\n课堂记录：\n${sample}`,
     temperature: 0.3,
+    timeoutMs: 45000,
   });
 }

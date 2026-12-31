@@ -4,6 +4,7 @@ import {
   buildDeepgramQueryParams,
   DeepgramClient,
   formatDuration,
+  isDegradedSegment,
   matchGlossary,
   selectKeytermBudget,
   shareOrDownloadExport,
@@ -33,6 +34,7 @@ const ICONS = {
   pause: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg><span>暂停</span>`,
   play: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4.5v15a1 1 0 0 0 1.52.85l12.2-7.5a1 1 0 0 0 0-1.7L7.52 3.65A1 1 0 0 0 6 4.5Z"/></svg><span>继续</span>`,
   sparkle: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>`,
+  wand: `<svg class="ico ico-xs gold-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4-1 2 2 1-2 1 1 2-2-1-1 2-1-2-2 1 1-2-2-1 2-1-1-2 2 1 1-2 1 2 2-1Z"/><path d="M5 19 14 10"/></svg>`,
 };
 
 const EQ_BAR_COUNT = 16;
@@ -216,6 +218,7 @@ function buildSegmentCard(seg, { onStar, onNote, onRetranslate }) {
       <div class="seg-meta">
         <span class="seg-time">${formatDuration((seg.startOffsetMs || 0) / 1000)}</span>
         ${seg.translationEngine ? `<span class="seg-engine">${escapeHtml(seg.translationEngine)}</span>` : ""}
+        ${isDegradedSegment(seg) ? `<span class="seg-badge-pending">待精译</span>` : ""}
       </div>
       <div class="seg-actions">
         <button class="icon-btn" data-act="retrans" title="重新翻译" aria-label="重新翻译">${ICONS.refresh}</button>
@@ -819,12 +822,17 @@ function openAiExtractModal() {
     const status = wrap.querySelector("#extractStatus");
     status.textContent = "正在提取术语…";
     try {
+      const useKey = state.settings.llmApiKey?.trim()
+        ? state.settings.llmApiKey
+        : state.settings.backupLlmEnabled ? state.settings.backupLlmApiKey : "";
+      const useUrl = state.settings.llmApiKey?.trim() ? state.settings.llmBaseUrl : state.settings.backupLlmBaseUrl;
+      const useModel = state.settings.llmApiKey?.trim() ? state.settings.llmModel : state.settings.backupLlmModel;
       extracted = await extractTermsFromSlideText({
         slideText: text,
         courseName: course?.name || "EE & EV",
-        baseUrl: state.settings.llmBaseUrl,
-        apiKey: state.settings.llmApiKey,
-        model: state.settings.llmModel,
+        baseUrl: useUrl,
+        apiKey: useKey,
+        model: useModel,
       });
       status.textContent = `已提取 ${extracted.length} 条，勾选后点击「添加选中」：`;
       const resBox = wrap.querySelector("#extractResults");
@@ -939,11 +947,16 @@ async function renderDetail() {
   const segs = await store.getSegmentsBySession(state.detailSessionId);
   if (!session) return switchTab("history");
 
+  const degradedCount = segs.filter((s) => isDegradedSegment(s)).length;
   $("detailTitle").textContent = session.title;
   $("btnFilterAll").textContent = `全部 (${segs.length})`;
   $("btnFilterStarred").textContent = `仅看重点 (${segs.filter((s) => s.isStarred).length})`;
   $("btnFilterAll").classList.toggle("active", !state.detailStarredOnly);
   $("btnFilterStarred").classList.toggle("active", state.detailStarredOnly);
+  const polishBtn = $("btnBatchPolish");
+  if (polishBtn && !polishBtn.disabled) {
+    polishBtn.innerHTML = `${ICONS.wand}<span>${degradedCount > 0 ? `一键精译 (${degradedCount})` : "全课精译"}</span>`;
+  }
 
   if (session.summaryMarkdown?.trim()) {
     $("detailSummaryCard").classList.remove("hidden");
@@ -1003,6 +1016,28 @@ function syncSettingsUi() {
   $("setLlmUrl").value = s.llmBaseUrl || "";
   $("setLlmModel").value = s.llmModel || "";
   $("setLlmKey").value = s.llmApiKey || "";
+
+  // Backup LLM failover UI
+  $("setBackupEnabled").checked = Boolean(s.backupLlmEnabled);
+  $("backupLlmPanel").classList.toggle("hidden", !s.backupLlmEnabled);
+  $("btnToggleBackupKey").innerHTML = $("setBackupKey").type === "password" ? ICONS.eye : ICONS.eyeOff;
+  const bkPresetRow = $("backupPresetRow");
+  bkPresetRow.innerHTML = LLM_PRESETS.map(
+    (p) =>
+      `<button class="chip ${p.baseUrl && (s.backupLlmBaseUrl || "").startsWith(p.baseUrl) ? "active" : ""}" data-bk-preset="${p.id}">${p.name}</button>`
+  ).join("");
+  bkPresetRow.querySelectorAll(".chip").forEach((btn) => {
+    btn.onclick = () => {
+      const p = LLM_PRESETS.find((x) => x.id === btn.dataset.bkPreset);
+      if (p && p.baseUrl) {
+        state.settings = saveSettings({ backupLlmBaseUrl: p.baseUrl, backupLlmModel: p.model });
+        syncSettingsUi();
+      }
+    };
+  });
+  $("setBackupUrl").value = s.backupLlmBaseUrl || "";
+  $("setBackupModel").value = s.backupLlmModel || "";
+  $("setBackupKey").value = s.backupLlmApiKey || "";
 
   $("setFontSize").value = s.fontSizePx;
   $("valFontSize").textContent = s.fontSizePx;
@@ -1096,6 +1131,61 @@ function bindEvents() {
       ],
     });
   };
+  $("btnBatchPolish").onclick = async () => {
+    const s = await store.getSession(state.detailSessionId);
+    const segs = await store.getSegmentsBySession(state.detailSessionId);
+    if (!s || !segs.length) return;
+    const hasLlm = Boolean(
+      state.settings.llmApiKey?.trim() ||
+        (state.settings.backupLlmEnabled && state.settings.backupLlmApiKey?.trim())
+    );
+    if (!hasLlm) {
+      showToast("请先在「设置」填写主力或备用 LLM API Key");
+      return;
+    }
+    const degraded = segs.filter((x) => isDegradedSegment(x));
+    const targets = degraded.length > 0 ? degraded : segs;
+    const { courseTerms, generalTerms } = getCourseAndGeneralTerms(s.courseId);
+    const glossary = [...courseTerms, ...generalTerms];
+    const polishSettings = { ...state.settings, translationMode: "LLM_ONLY" };
+
+    const btn = $("btnBatchPolish");
+    btn.disabled = true;
+    let okCount = 0;
+    const segMap = new Map(segs.map((x) => [x.id, { ...x }]));
+
+    for (let i = 0; i < targets.length; i++) {
+      const seg = targets[i];
+      btn.innerHTML = `${ICONS.wand}<span>精译中 ${i + 1}/${targets.length}</span>`;
+      const pos = segs.findIndex((x) => x.id === seg.id);
+      const ctx = pos > 0
+        ? segs
+            .slice(Math.max(0, pos - 3), pos)
+            .map((x) => segMap.get(x.id))
+            .filter((x) => x?.chineseText && x.chineseText !== "翻译中…")
+            .map((x) => ({ english: x.englishText, chinese: x.chineseText }))
+        : [];
+      const { matchedTerms } = matchGlossary(seg.englishText, glossary);
+      const outcome = await translateSegment({
+        englishText: seg.englishText,
+        courseName: s.courseName,
+        matchedTerms,
+        recentContext: ctx,
+        settings: polishSettings,
+      });
+      if (!outcome.isError) {
+        okCount++;
+        await store.updateSegment(seg.id, {
+          chineseText: outcome.chineseText,
+          translationEngine: outcome.engineLabel,
+        });
+        segMap.set(seg.id, { ...seg, chineseText: outcome.chineseText, translationEngine: outcome.engineLabel });
+      }
+    }
+    btn.disabled = false;
+    showToast(`精译完成：${okCount}/${targets.length} 句已更新`);
+    renderDetail();
+  };
   $("btnGenSummary").onclick = async () => {
     const s = await store.getSession(state.detailSessionId);
     const segs = await store.getSegmentsBySession(state.detailSessionId);
@@ -1104,13 +1194,18 @@ function bindEvents() {
     btn.disabled = true;
     btn.innerHTML = `${ICONS.sparkle}<span>生成中…</span>`;
     try {
+      const useKey = state.settings.llmApiKey?.trim()
+        ? state.settings.llmApiKey
+        : state.settings.backupLlmEnabled ? state.settings.backupLlmApiKey : "";
+      const useUrl = state.settings.llmApiKey?.trim() ? state.settings.llmBaseUrl : state.settings.backupLlmBaseUrl;
+      const useModel = state.settings.llmApiKey?.trim() ? state.settings.llmModel : state.settings.backupLlmModel;
       const md = await generateLectureSummary({
         courseName: s.courseName,
         sessionTitle: s.title,
         segments: segs,
-        baseUrl: state.settings.llmBaseUrl,
-        apiKey: state.settings.llmApiKey,
-        model: state.settings.llmModel,
+        baseUrl: useUrl,
+        apiKey: useKey,
+        model: useModel,
       });
       await store.updateSession(s.id, { summaryMarkdown: md });
       showToast("课后 AI 总结已生成");
@@ -1180,6 +1275,46 @@ function bindEvents() {
   };
   $("setLlmKey").oninput = (ev) => {
     state.settings = saveSettings({ llmApiKey: ev.target.value.trim() });
+  };
+  $("setBackupEnabled").onchange = (ev) => {
+    state.settings = saveSettings({ backupLlmEnabled: ev.target.checked });
+    $("backupLlmPanel").classList.toggle("hidden", !ev.target.checked);
+  };
+  $("btnToggleBackupKey").onclick = () => {
+    const inp = $("setBackupKey");
+    inp.type = inp.type === "password" ? "text" : "password";
+    $("btnToggleBackupKey").innerHTML = inp.type === "password" ? ICONS.eye : ICONS.eyeOff;
+  };
+  $("setBackupUrl").oninput = (ev) => {
+    state.settings = saveSettings({ backupLlmBaseUrl: ev.target.value.trim() });
+  };
+  $("setBackupModel").oninput = (ev) => {
+    state.settings = saveSettings({ backupLlmModel: ev.target.value.trim() });
+  };
+  $("setBackupKey").oninput = (ev) => {
+    state.settings = saveSettings({ backupLlmApiKey: ev.target.value.trim() });
+  };
+  $("btnTestBackupLlm").onclick = async () => {
+    const btn = $("btnTestBackupLlm");
+    const out = $("testBackupLlmResult");
+    btn.disabled = true;
+    out.className = "test-result";
+    out.textContent = "正在测试备用线路…";
+    try {
+      const msg = await testLlmTranslation({
+        baseUrl: state.settings.backupLlmBaseUrl,
+        apiKey: state.settings.backupLlmApiKey,
+        model: state.settings.backupLlmModel,
+        glossary: state.allTerms,
+      });
+      out.className = "test-result ok";
+      out.textContent = `备用线路验证通过\n${msg}`;
+    } catch (err) {
+      out.className = "test-result err";
+      out.textContent = `备用线路失败 · ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
   };
   $("setFontSize").oninput = (ev) => {
     const v = Number(ev.target.value);

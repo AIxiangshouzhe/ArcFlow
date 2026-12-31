@@ -1,5 +1,6 @@
 package com.shishifanyi.classroom.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -36,7 +36,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,9 +60,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val dgTestResult by viewModel.deepgramTestResult.collectAsStateWithLifecycle()
     val llmTesting by viewModel.llmTesting.collectAsStateWithLifecycle()
     val llmTestResult by viewModel.llmTestResult.collectAsStateWithLifecycle()
-    val mlKitDownloaded by viewModel.mlKitDownloaded.collectAsStateWithLifecycle()
-    val mlKitDownloading by viewModel.mlKitDownloading.collectAsStateWithLifecycle()
-    val mlKitStatus by viewModel.mlKitStatus.collectAsStateWithLifecycle()
+    val backupTesting by viewModel.backupLlmTesting.collectAsStateWithLifecycle()
+    val backupTestResult by viewModel.backupLlmTestResult.collectAsStateWithLifecycle()
 
     var dgKey by remember(settings.deepgramApiKey) { mutableStateOf(settings.deepgramApiKey) }
     var dgKeyVisible by remember { mutableStateOf(false) }
@@ -73,9 +71,10 @@ fun SettingsScreen(viewModel: MainViewModel) {
     var llmModel by remember(settings.llmModel) { mutableStateOf(settings.llmModel) }
     var llmKeyVisible by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        viewModel.refreshMlKitStatus()
-    }
+    var bkBaseUrl by remember(settings.backupLlmBaseUrl) { mutableStateOf(settings.backupLlmBaseUrl) }
+    var bkApiKey by remember(settings.backupLlmApiKey) { mutableStateOf(settings.backupLlmApiKey) }
+    var bkModel by remember(settings.backupLlmModel) { mutableStateOf(settings.backupLlmModel) }
+    var bkKeyVisible by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -105,7 +104,14 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            SettingsCard("01", "Deepgram 流式语音识别") {
+            // Card 01: ASR
+            SettingsCard("01", "Deepgram 语音识别（ASR · 需联网）") {
+                Text(
+                    "负责将教室英文语音实时转写为英文字幕，独立于下方的文本翻译引擎。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = dgKey,
                     onValueChange = {
@@ -186,7 +192,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 }
             }
 
-            SettingsCard("02", "翻译引擎与术语增强") {
+            // Card 02: Failover Translation
+            SettingsCard("02", "文本翻译（主备 LLM 容灾 + 术语保护）") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TranslationMode.entries.forEach { mode ->
                         val selected = settings.translationMode == mode
@@ -220,8 +227,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-                Text("LLM 快捷预设（OpenAI 兼容接口）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(14.dp))
+                Text("主力 LLM 预设（OpenAI 兼容接口）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -249,7 +256,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         llmBaseUrl = it
                         viewModel.updateTranslation(baseUrl = it)
                     },
-                    label = { Text("Base URL") },
+                    label = { Text("主力 Base URL") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -261,7 +268,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         llmModel = it
                         viewModel.updateTranslation(model = it)
                     },
-                    label = { Text("模型名称（如 deepseek-chat / qwen-turbo）") },
+                    label = { Text("主力模型名称") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -273,7 +280,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         llmApiKey = it
                         viewModel.updateTranslation(apiKey = it)
                     },
-                    label = { Text("LLM API Key（可选，留空自动离线）") },
+                    label = { Text("主力 LLM API Key（可选）") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     visualTransformation = if (llmKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -298,38 +305,121 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("测试 EE/EV 专业句翻译")
+                    Text("测试主力 EE/EV 专业句翻译")
                 }
                 llmTestResult?.let {
                     Spacer(Modifier.height(8.dp))
                     Text(it, style = MaterialTheme.typography.bodyMedium)
                 }
-            }
 
-            SettingsCard("03", "本机离线翻译兜底（ML Kit）") {
-                Text(
-                    "状态：${mlKitStatus ?: "检测中…"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outline)
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = { viewModel.downloadMlKitModel() },
-                    enabled = !mlKitDownloading,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
+
+                // Backup LLM Failover subsection
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (mlKitDownloading) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("启用备用 LLM 容灾线路", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("主力超时（12s）或报错时自动无感切换", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (mlKitDownloaded) "重新校验离线模型" else "下载英→中离线模型（约 30MB）")
+                    Switch(
+                        checked = settings.backupLlmEnabled,
+                        onCheckedChange = { viewModel.updateBackupTranslation(enabled = it) }
+                    )
+                }
+
+                AnimatedVisibility(visible = settings.backupLlmEnabled) {
+                    Column(modifier = Modifier.padding(top = 10.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LLM_PRESETS.forEach { preset ->
+                                FilterChip(
+                                    selected = preset.baseUrl.isNotEmpty() && bkBaseUrl.startsWith(preset.baseUrl),
+                                    onClick = {
+                                        if (preset.baseUrl.isNotEmpty()) {
+                                            bkBaseUrl = preset.baseUrl
+                                            bkModel = preset.model
+                                            viewModel.updateBackupTranslation(baseUrl = preset.baseUrl, model = preset.model)
+                                        }
+                                    },
+                                    label = { Text(preset.name) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = bkBaseUrl,
+                            onValueChange = {
+                                bkBaseUrl = it
+                                viewModel.updateBackupTranslation(baseUrl = it)
+                            },
+                            label = { Text("备用 Base URL") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = bkModel,
+                            onValueChange = {
+                                bkModel = it
+                                viewModel.updateBackupTranslation(model = it)
+                            },
+                            label = { Text("备用模型名称（如 glm-4-flash）") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = bkApiKey,
+                            onValueChange = {
+                                bkApiKey = it
+                                viewModel.updateBackupTranslation(apiKey = it)
+                            },
+                            label = { Text("备用 LLM API Key") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            visualTransformation = if (bkKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { bkKeyVisible = !bkKeyVisible }) {
+                                    Icon(
+                                        if (bkKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "显示或隐藏 Key"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { viewModel.testBackupLlmTranslation(bkBaseUrl, bkApiKey, bkModel) },
+                            enabled = !backupTesting && bkApiKey.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            if (backupTesting) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text("测试备用线路")
+                        }
+                        backupTestResult?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(it, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
 
-            SettingsCard("04", "显示与课堂体验") {
+            // Card 03: Display
+            SettingsCard("03", "显示与课堂体验") {
                 SliderLabel("译文字号", "${settings.fontSizeSp} sp")
                 Slider(
                     value = settings.fontSizeSp.toFloat(),

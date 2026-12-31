@@ -108,14 +108,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _llmTesting = MutableStateFlow(false)
     val llmTesting: StateFlow<Boolean> = _llmTesting.asStateFlow()
 
-    private val _mlKitDownloaded = MutableStateFlow(false)
-    val mlKitDownloaded: StateFlow<Boolean> = _mlKitDownloaded.asStateFlow()
+    private val _backupLlmTestResult = MutableStateFlow<String?>(null)
+    val backupLlmTestResult: StateFlow<String?> = _backupLlmTestResult.asStateFlow()
 
-    private val _mlKitDownloading = MutableStateFlow(false)
-    val mlKitDownloading: StateFlow<Boolean> = _mlKitDownloading.asStateFlow()
+    private val _backupLlmTesting = MutableStateFlow(false)
+    val backupLlmTesting: StateFlow<Boolean> = _backupLlmTesting.asStateFlow()
 
-    private val _mlKitStatus = MutableStateFlow<String?>(null)
-    val mlKitStatus: StateFlow<String?> = _mlKitStatus.asStateFlow()
+    private val _polishingProgress = MutableStateFlow<String?>(null)
+    val polishingProgress: StateFlow<String?> = _polishingProgress.asStateFlow()
 
     private val _extractingTerms = MutableStateFlow(false)
     val extractingTerms: StateFlow<Boolean> = _extractingTerms.asStateFlow()
@@ -126,10 +126,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
-    init {
-        refreshMlKitStatus()
-    }
-
     fun clearToast() {
         _toastMessage.value = null
     }
@@ -139,9 +135,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectActiveCourse(courseId: Long) {
-        viewModelScope.launch {
-            prefs.updateActiveCourseId(courseId)
-        }
+        viewModelScope.launch { prefs.updateActiveCourseId(courseId) }
     }
 
     fun selectGlossaryCourse(courseId: Long) {
@@ -184,14 +178,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun buildCourseGlossary(courseId: Long): List<TermEntity> {
+        val courseTerms = db.termDao().getByCourse(courseId)
+        val generalId = courses.value.firstOrNull()?.id
+        val generalTerms = if (generalId != null && generalId != courseId) {
+            db.termDao().getByCourse(generalId)
+        } else emptyList()
+        return (courseTerms + generalTerms).distinctBy { it.englishTerm.lowercase() }
+    }
+
     fun retranslateSegment(segment: TranscriptSegmentEntity, courseId: Long, courseName: String) {
         viewModelScope.launch {
-            val courseTerms = db.termDao().getByCourse(courseId)
-            val generalId = courses.value.firstOrNull()?.id
-            val generalTerms = if (generalId != null && generalId != courseId) {
-                db.termDao().getByCourse(generalId)
-            } else emptyList()
-            val glossary = (courseTerms + generalTerms).distinctBy { it.englishTerm.lowercase() }
+            val glossary = buildCourseGlossary(courseId)
             val matched = GlossaryMatcher.match(segment.englishText, glossary)
             val sessionSegs = db.transcriptSegmentDao().getBySession(segment.sessionId)
             val idx = sessionSegs.indexOfFirst { it.id == segment.id }
@@ -215,6 +213,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 matchedTermsJson = GlossaryMatcher.encodeMatchedTerms(matched.matchedTerms)
             )
             _toastMessage.value = "已重新翻译（${outcome.engineLabel}）"
+        }
+    }
+
+    fun batchPolishSession(session: LectureSessionEntity, onlyDegraded: Boolean) {
+        if (_polishingProgress.value != null) return
+        val s = settings.value
+        val hasLlm = s.llmApiKey.isNotBlank() || (s.backupLlmEnabled && s.backupLlmApiKey.isNotBlank())
+        if (!hasLlm) {
+            _toastMessage.value = "请先在「设置」中填写主力或备用 LLM API Key"
+            return
+        }
+        viewModelScope.launch {
+            val allSegs = db.transcriptSegmentDao().getBySession(session.id)
+            val targets = if (onlyDegraded) {
+                allSegs.filter { GlossaryMatcher.isDegradedSegment(it) }
+            } else allSegs
+
+            if (targets.isEmpty()) {
+                _toastMessage.value = "本课所有句子均已完成 AI 精译"
+                return@launch
+            }
+
+            val glossary = buildCourseGlossary(session.courseId)
+            val polishSettings = s.copy(translationMode = TranslationMode.LLM_ONLY)
+            val updatedMap = allSegs.associateBy { it.id }.toMutableMap()
+            var succeeded = 0
+
+            targets.forEachIndexed { i, seg ->
+                _polishingProgress.value = "${i + 1}/${targets.size}"
+                val pos = allSegs.indexOfFirst { it.id == seg.id }
+                val ctx = if (pos > 0) {
+                    allSegs.subList(maxOf(0, pos - 3), pos)
+                        .mapNotNull { updatedMap[it.id] }
+                        .filter { it.chineseText.isNotBlank() && it.chineseText != "翻译中…" }
+                        .map { BilingualTurn(it.englishText, it.chineseText) }
+                } else emptyList()
+
+                val matched = GlossaryMatcher.match(seg.englishText, glossary)
+                val outcome = app.translationCoordinator.translateSegment(
+                    englishText = seg.englishText,
+                    courseName = session.courseName,
+                    matchedTerms = matched.matchedTerms,
+                    recentContext = ctx,
+                    settings = polishSettings
+                )
+                if (!outcome.isFallbackOrError) {
+                    succeeded++
+                    val jsonRefs = GlossaryMatcher.encodeMatchedTerms(matched.matchedTerms)
+                    db.transcriptSegmentDao().updateTranslation(
+                        id = seg.id,
+                        chineseText = outcome.chineseText,
+                        engine = outcome.engineLabel,
+                        matchedTermsJson = jsonRefs
+                    )
+                    updatedMap[seg.id] = seg.copy(
+                        chineseText = outcome.chineseText,
+                        translationEngine = outcome.engineLabel,
+                        matchedTermsJson = jsonRefs
+                    )
+                }
+            }
+            _polishingProgress.value = null
+            _toastMessage.value = "精译完成：$succeeded / ${targets.size} 句已更新"
         }
     }
 
@@ -246,9 +307,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteTerm(term: TermEntity) {
-        viewModelScope.launch {
-            db.termDao().delete(term)
-        }
+        viewModelScope.launch { db.termDao().delete(term) }
     }
 
     fun importCsvTerms(courseId: Long, rawText: String) {
@@ -288,12 +347,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _extractingTerms.value = true
             val s = settings.value
+            val useKey = s.llmApiKey.ifBlank { if (s.backupLlmEnabled) s.backupLlmApiKey else "" }
+            val useUrl = if (s.llmApiKey.isNotBlank()) s.llmBaseUrl else s.backupLlmBaseUrl
+            val useModel = if (s.llmApiKey.isNotBlank()) s.llmModel else s.backupLlmModel
             val result = app.translationCoordinator.llmTranslator.extractTermsFromSlideText(
                 slideText = slideText,
                 courseName = courseName,
-                baseUrl = s.llmBaseUrl,
-                apiKey = s.llmApiKey,
-                model = s.llmModel
+                baseUrl = useUrl,
+                apiKey = useKey,
+                model = useModel
             )
             _extractingTerms.value = false
             onResult(result)
@@ -341,13 +403,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _summaryGenerating.value = true
             val s = settings.value
+            val useKey = s.llmApiKey.ifBlank { if (s.backupLlmEnabled) s.backupLlmApiKey else "" }
+            val useUrl = if (s.llmApiKey.isNotBlank()) s.llmBaseUrl else s.backupLlmBaseUrl
+            val useModel = if (s.llmApiKey.isNotBlank()) s.llmModel else s.backupLlmModel
             val res = app.translationCoordinator.llmTranslator.generateLectureSummary(
                 courseName = session.courseName,
                 sessionTitle = session.title,
                 segments = segments,
-                baseUrl = s.llmBaseUrl,
-                apiKey = s.llmApiKey,
-                model = s.llmModel
+                baseUrl = useUrl,
+                apiKey = useKey,
+                model = useModel
             )
             _summaryGenerating.value = false
             res.fold(
@@ -385,6 +450,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateBackupTranslation(
+        enabled: Boolean? = null,
+        baseUrl: String? = null,
+        apiKey: String? = null,
+        model: String? = null
+    ) {
+        viewModelScope.launch {
+            prefs.updateBackupTranslation(enabled, baseUrl, apiKey, model)
+        }
+    }
+
     fun updateAudio(agcEnabled: Boolean) {
         viewModelScope.launch { prefs.updateAudio(agcEnabled) }
     }
@@ -404,8 +480,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = DeepgramStreamingClient.testApiKey(apiKey)
             _deepgramTesting.value = false
             _deepgramTestResult.value = res.fold(
-                onSuccess = { "✅ $it" },
-                onFailure = { "❌ ${it.message}" }
+                onSuccess = { "验证通过 · $it" },
+                onFailure = { "连接失败 · ${it.message}" }
             )
         }
     }
@@ -422,34 +498,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             _llmTesting.value = false
             _llmTestResult.value = res.fold(
-                onSuccess = { "✅ $it" },
-                onFailure = { "❌ ${it.message}" }
+                onSuccess = { "验证通过\n$it" },
+                onFailure = { "请求失败 · ${it.message}" }
             )
         }
     }
 
-    fun refreshMlKitStatus() {
+    fun testBackupLlmTranslation(baseUrl: String, apiKey: String, model: String) {
         viewModelScope.launch {
-            val downloaded = app.translationCoordinator.mlKitTranslator.isModelDownloaded()
-            _mlKitDownloaded.value = downloaded
-            _mlKitStatus.value = if (downloaded) "已就绪（离线可用）" else "未下载（约 30MB）"
-        }
-    }
-
-    fun downloadMlKitModel() {
-        viewModelScope.launch {
-            _mlKitDownloading.value = true
-            _mlKitStatus.value = "正在下载英→中离线模型…"
-            val res = app.translationCoordinator.mlKitTranslator.downloadModel()
-            _mlKitDownloading.value = false
-            res.fold(
-                onSuccess = {
-                    _mlKitDownloaded.value = true
-                    _mlKitStatus.value = "✅ 下载完成（离线可用）"
-                },
-                onFailure = {
-                    _mlKitStatus.value = "❌ 下载失败：${it.message}"
-                }
+            _backupLlmTesting.value = true
+            _backupLlmTestResult.value = null
+            val res = app.translationCoordinator.llmTranslator.testTranslation(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                model = model,
+                glossary = allTerms.value
+            )
+            _backupLlmTesting.value = false
+            _backupLlmTestResult.value = res.fold(
+                onSuccess = { "备用线路验证通过\n$it" },
+                onFailure = { "备用线路失败 · ${it.message}" }
             )
         }
     }

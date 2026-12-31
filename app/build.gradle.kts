@@ -88,7 +88,6 @@ dependencies {
 
     // Coroutines & Serialization
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.kotlinx.serialization.json)
 
     // Room Database
@@ -99,9 +98,6 @@ dependencies {
     // Networking & Preferences
     implementation(libs.okhttp)
     implementation(libs.androidx.datastore.preferences)
-
-    // On-device fallback translation
-    implementation(libs.mlkit.translate)
 
     // Unit Tests
     testImplementation(libs.junit)
