@@ -1,0 +1,91 @@
+name: Build iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to attach the IPA to (e.g. v1.1.0)"
+        required: false
+        default: ""
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-26
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Build unsigned IPA
+        run: |
+          chmod +x ios/build_unsigned_ipa.sh
+          bash ios/build_unsigned_ipa.sh
+
+      - name: Prepare versioned IPA and checksum
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "$EVENT_NAME" == "release" && -n "$RELEASE_EVENT_TAG" ]]; then
+            TARGET_RELEASE="$RELEASE_EVENT_TAG"
+            VERSION_TAG="$RELEASE_EVENT_TAG"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            if [[ ! "$INPUT_TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+              echo "Invalid release_tag: $INPUT_TAG" >&2
+              exit 1
+            fi
+            TARGET_RELEASE="$INPUT_TAG"
+            VERSION_TAG="$INPUT_TAG"
+          else
+            TARGET_RELEASE=""
+            PLIST_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/ArcFlow/App/Info.plist)"
+            VERSION_TAG="v${PLIST_VER}"
+          fi
+
+          IPA_NAME="ArcFlow-${VERSION_TAG}-unsigned.ipa"
+          IPA_PATH="ios/build/${IPA_NAME}"
+          cp "ios/build/ArcFlow-unsigned.ipa" "$IPA_PATH"
+          SHA256="$(shasum -a 256 "$IPA_PATH" | awk '{print $1}')"
+          SIZE="$(stat -f%z "$IPA_PATH")"
+
+          echo "IPA: $IPA_PATH ($SIZE bytes)"
+          echo "SHA-256: $SHA256"
+
+          {
+            echo "version_tag=$VERSION_TAG"
+            echo "target_release=$TARGET_RELEASE"
+            echo "ipa_name=$IPA_NAME"
+            echo "ipa_path=$IPA_PATH"
+            echo "sha256=$SHA256"
+            echo "size=$SIZE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArcFlow-${{ steps.meta.outputs.version_tag }}-unsigned-ipa
+          path: ${{ steps.meta.outputs.ipa_path }}
+          if-no-files-found: error
+
+      - name: Attach IPA to GitHub Release
+        if: steps.meta.outputs.target_release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_RELEASE: ${{ steps.meta.outputs.target_release }}
+          IPA_PATH: ${{ steps.meta.outputs.ipa_path }}
+        run: |
+          gh release upload "$TARGET_RELEASE" "$IPA_PATH" --clobber
