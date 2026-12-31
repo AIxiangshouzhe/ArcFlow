@@ -60,7 +60,7 @@ export function saveSettings(partial) {
 }
 
 const DB_NAME = "ArcFlowDB";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -81,6 +81,9 @@ function openDb() {
       if (!db.objectStoreNames.contains("segments")) {
         const s = db.createObjectStore("segments", { keyPath: "id", autoIncrement: true });
         s.createIndex("sessionId", "sessionId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("folders")) {
+        db.createObjectStore("folders", { keyPath: "id", autoIncrement: true });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -106,7 +109,29 @@ class ArcFlowStore {
     }
     const db = await this.dbPromise;
     await this.seedIfEmpty(db);
+    await this.cleanLegacyTimestampTitles(db);
     return db;
+  }
+
+  async cleanLegacyTimestampTitles(db) {
+    if (this._cleanedLegacyTitles) return;
+    this._cleanedLegacyTitles = true;
+    try {
+      const sessions = await txReq(db.transaction("sessions", "readonly").objectStore("sessions").getAll());
+      const legacyPattern = /\s*·\s*\d{2}\/\d{2}\s+\d{2}:\d{2}$/;
+      const toUpdate = sessions.filter((s) => legacyPattern.test(s.title || ""));
+      if (!toUpdate.length) return;
+      const tx = db.transaction("sessions", "readwrite");
+      const os = tx.objectStore("sessions");
+      for (const s of toUpdate) {
+        const cleaned = s.title.replace(legacyPattern, "").trim();
+        if (cleaned) os.put({ ...s, title: cleaned });
+      }
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {}
   }
 
   async seedIfEmpty(db) {
@@ -242,13 +267,56 @@ class ArcFlowStore {
     return txReq(db.transaction("terms", "readwrite").objectStore("terms").delete(Number(id)));
   }
 
-  async createSession({ courseId, courseName, title }) {
+  async getFolders() {
+    const db = await this.init();
+    const list = await txReq(db.transaction("folders", "readonly").objectStore("folders").getAll());
+    return list.sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+  }
+
+  async addFolder({ name }) {
+    const db = await this.init();
+    return txReq(
+      db.transaction("folders", "readwrite").objectStore("folders").add({
+        name: String(name || "").trim(),
+        collapsed: false,
+        createdAt: Date.now(),
+      })
+    );
+  }
+
+  async updateFolder(id, patch) {
+    const db = await this.init();
+    const current = await txReq(db.transaction("folders", "readonly").objectStore("folders").get(Number(id)));
+    if (!current) return;
+    await txReq(db.transaction("folders", "readwrite").objectStore("folders").put({ ...current, ...patch }));
+  }
+
+  async deleteFolder(id) {
+    const db = await this.init();
+    const numId = Number(id);
+    const sessions = await txReq(db.transaction("sessions", "readonly").objectStore("sessions").getAll());
+    const tx = db.transaction(["folders", "sessions"], "readwrite");
+    tx.objectStore("folders").delete(numId);
+    const sessionStore = tx.objectStore("sessions");
+    for (const s of sessions) {
+      if (s.folderId === numId) {
+        sessionStore.put({ ...s, folderId: null });
+      }
+    }
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async createSession({ courseId, courseName, title, folderId = null }) {
     const db = await this.init();
     return txReq(
       db.transaction("sessions", "readwrite").objectStore("sessions").add({
         courseId: Number(courseId),
         courseName,
         title,
+        folderId: folderId != null ? Number(folderId) : null,
         startedAt: Date.now(),
         endedAt: null,
         durationSec: 0,
@@ -314,6 +382,90 @@ class ArcFlowStore {
     const updated = { ...current, ...patch };
     await txReq(db.transaction("segments", "readwrite").objectStore("segments").put(updated));
     return updated;
+  }
+
+  async exportBackup() {
+    const db = await this.init();
+    const tx = db.transaction(["courses", "terms", "folders", "sessions", "segments"], "readonly");
+    const [courses, terms, folders, sessions, segments] = await Promise.all([
+      txReq(tx.objectStore("courses").getAll()),
+      txReq(tx.objectStore("terms").getAll()),
+      txReq(tx.objectStore("folders").getAll()),
+      txReq(tx.objectStore("sessions").getAll()),
+      txReq(tx.objectStore("segments").getAll()),
+    ]);
+    const s = loadSettings();
+    const safePreferences = {
+      deepgramModel: s.deepgramModel,
+      endpointingMs: s.endpointingMs,
+      utteranceEndMs: s.utteranceEndMs,
+      translationMode: s.translationMode,
+      llmBaseUrl: s.llmBaseUrl,
+      llmModel: s.llmModel,
+      backupLlmEnabled: s.backupLlmEnabled,
+      backupLlmBaseUrl: s.backupLlmBaseUrl,
+      backupLlmModel: s.backupLlmModel,
+      activeCourseId: s.activeCourseId,
+      agcEnabled: s.agcEnabled,
+      fontSizePx: s.fontSizePx,
+      darkMode: s.darkMode,
+      keepScreenOn: s.keepScreenOn,
+    };
+    return {
+      schema: "arcflow-backup",
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      data: { courses, terms, folders, sessions, segments },
+      preferences: safePreferences,
+    };
+  }
+
+  async importBackup(payload) {
+    if (!payload || payload.schema !== "arcflow-backup" || !payload.data) {
+      throw new Error("无效的声弧备份文件");
+    }
+    const { courses, terms, folders = [], sessions, segments } = payload.data;
+    if (
+      !Array.isArray(courses) ||
+      !Array.isArray(terms) ||
+      !Array.isArray(folders) ||
+      !Array.isArray(sessions) ||
+      !Array.isArray(segments)
+    ) {
+      throw new Error("备份文件数据结构不完整");
+    }
+    if (courses.length === 0) {
+      throw new Error("备份文件中至少需要包含一个课程");
+    }
+
+    const db = await this.init();
+    const storeNames = ["courses", "terms", "folders", "sessions", "segments"];
+    const tx = db.transaction(storeNames, "readwrite");
+    for (const name of storeNames) tx.objectStore(name).clear();
+
+    for (const c of courses) tx.objectStore("courses").put(c);
+    for (const t of terms) tx.objectStore("terms").put(t);
+    for (const f of folders) tx.objectStore("folders").put(f);
+    for (const s of sessions) tx.objectStore("sessions").put(s);
+    for (const seg of segments) tx.objectStore("segments").put(seg);
+
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+
+    if (payload.preferences && typeof payload.preferences === "object") {
+      const { deepgramApiKey, llmApiKey, backupLlmApiKey, ...safePrefs } = payload.preferences;
+      saveSettings(safePrefs);
+    }
+
+    return {
+      courses: courses.length,
+      terms: terms.length,
+      folders: folders.length,
+      sessions: sessions.length,
+      segments: segments.length,
+    };
   }
 }
 

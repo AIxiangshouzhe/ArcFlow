@@ -1,4 +1,4 @@
-const CACHE_NAME = "arcflow-pwa-v7";
+const CACHE_NAME = "arcflow-pwa-v19";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -8,7 +8,10 @@ const APP_SHELL = [
   "./audio-capture.js",
   "./storage.js",
   "./translator.js",
+  "./markdown-math.js",
   "./app.js",
+  "./vendor/katex/katex.min.css",
+  "./vendor/katex/katex.min.js",
   "./manifest.json",
   "./icon.svg",
   "./apple-touch-icon.png",
