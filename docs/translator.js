@@ -283,6 +283,50 @@ export async function generateSummaryWithFailover({ courseName, sessionTitle, se
   );
 }
 
+export async function generateTitleWithFailover({ courseName, segments, settings }) {
+  return runWithLlmFailover(settings, ({ baseUrl, apiKey, model }) =>
+    generateLectureTitle({ courseName, segments, baseUrl, apiKey, model })
+  );
+}
+
+export async function generateLectureTitle({ courseName, segments, baseUrl, apiKey, model }) {
+  if (!apiKey?.trim()) throw new Error("请先在设置中填写主力或备用 LLM API Key");
+  if (!segments?.length) throw new Error("暂无转写内容");
+
+  const sample = segments
+    .slice(0, 28)
+    .map((seg) => `${seg.englishText}${seg.chineseText && seg.chineseText !== "翻译中…" ? ` / ${seg.chineseText}` : ""}`)
+    .join("\n")
+    .slice(0, 4200);
+
+  const systemPrompt = [
+    "你是大学课堂记录助手。请根据课堂双语内容提炼一个简短、精准的中文主题标题。",
+    "要求：",
+    "1. 长度控制在 6～14 个字左右，核心英文专业缩写（如 SiC、PMSM、FOC、BMS、SVPWM）可直接保留。",
+    "2. 只输出标题本身，不要引号、书名号、序号、日期、时间或句尾标点。",
+  ].join("\n");
+
+  const raw = await callChatCompletion({
+    baseUrl,
+    apiKey,
+    model,
+    systemPrompt,
+    userPrompt: `课程：${courseName}\n\n课堂片段：\n${sample}`,
+    temperature: 0.2,
+    timeoutMs: 12000,
+  });
+
+  const cleaned = raw
+    .split(/\r?\n/)[0]
+    .replace(/^(标题|主题)\s*[:：]\s*/i, "")
+    .replace(/^["'“”‘’「」『』《》【】\s]+|["'“”‘’「」『』《》【】。.!！?？\s]+$/g, "")
+    .trim()
+    .slice(0, 32);
+
+  if (!cleaned) throw new Error("AI 未返回有效标题");
+  return cleaned;
+}
+
 export async function extractTermsFromSlideText({ slideText, courseName, baseUrl, apiKey, model }) {
   if (!apiKey?.trim()) throw new Error("请先在设置中填写主力或备用 LLM API Key");
   const systemPrompt = [
@@ -337,6 +381,7 @@ export async function generateLectureSummary({ courseName, sessionTitle, segment
     "2. **关键公式/原理与工程结论**（如有提及）",
     "3. **重点标记与批注回顾**（结合 ★ 重点句）",
     "4. **本节专业词汇表**（Markdown 表格：英文 | 中文 | 简要说明）",
+    "5. 所有数学公式、变量符号与变换矩阵请使用标准 LaTeX 语法：行内公式用 `$...$`，独立公式块用 `$$...$$`（独占一行）。",
     "使用简体中文，保持专业严谨、排版整洁。",
   ].join("\n");
 
