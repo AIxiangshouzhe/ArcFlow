@@ -3,11 +3,15 @@ package com.shishifanyi.classroom.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.shishifanyi.classroom.VoltCaptionApp
 import com.shishifanyi.classroom.asr.DeepgramStreamingClient
 import com.shishifanyi.classroom.asr.KeytermBudgetStats
 import com.shishifanyi.classroom.asr.KeytermBudgeter
+import com.shishifanyi.classroom.data.backup.BackupManager
+import com.shishifanyi.classroom.data.backup.BackupStats
 import com.shishifanyi.classroom.data.db.CourseEntity
+import com.shishifanyi.classroom.data.db.FolderEntity
 import com.shishifanyi.classroom.data.db.LectureSessionEntity
 import com.shishifanyi.classroom.data.db.TermEntity
 import com.shishifanyi.classroom.data.db.TranscriptSegmentEntity
@@ -30,6 +34,40 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Calendar
+
+object SessionDateGrouping {
+    fun labelFor(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val startToday = cal.timeInMillis
+        val startYesterday = startToday - 86_400_000L
+        val startWeek = startToday - 6L * 86_400_000L
+        return when {
+            timestampMs >= startToday -> "今天"
+            timestampMs >= startYesterday -> "昨天"
+            timestampMs >= startWeek -> "近 7 天"
+            else -> "更早"
+        }
+    }
+
+    fun groupSessions(
+        sessions: List<LectureSessionEntity>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<Pair<String, List<LectureSessionEntity>>> {
+        val map = LinkedHashMap<String, MutableList<LectureSessionEntity>>()
+        for (s in sessions) {
+            val label = labelFor(s.startedAt, nowMs)
+            map.getOrPut(label) { mutableListOf() }.add(s)
+        }
+        return map.entries.map { it.key to it.value }
+    }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -51,11 +89,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emptyList()
     )
 
+    val folders: StateFlow<List<FolderEntity>> = db.folderDao().observeAll().stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
     val allTerms: StateFlow<List<TermEntity>> = db.termDao().observeAll().stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         emptyList()
     )
+
+    private val _activeFolderId = MutableStateFlow<Long?>(null)
+    val activeFolderId: StateFlow<Long?> = _activeFolderId.asStateFlow()
 
     private val _selectedGlossaryCourseId = MutableStateFlow<Long?>(null)
     val selectedGlossaryCourseId: StateFlow<Long?> = _selectedGlossaryCourseId.asStateFlow()
@@ -88,6 +135,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _historyQuery = MutableStateFlow("")
     val historyQuery: StateFlow<String> = _historyQuery.asStateFlow()
+
+    val allSessions: StateFlow<List<LectureSessionEntity>> = db.lectureSessionDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val historySessions: StateFlow<List<LectureSessionEntity>> = _historyQuery
         .flatMapLatest { q ->
@@ -124,6 +174,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _summaryGenerating = MutableStateFlow(false)
     val summaryGenerating: StateFlow<Boolean> = _summaryGenerating.asStateFlow()
 
+    private val _aiTitlingSessionId = MutableStateFlow<Long?>(null)
+    val aiTitlingSessionId: StateFlow<Long?> = _aiTitlingSessionId.asStateFlow()
+
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -138,6 +194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun loadCurrentSettings(): AppSettings = prefs.settingsFlow.first()
 
     fun selectActiveCourse(courseId: Long) {
+        _selectedGlossaryCourseId.value = courseId
         viewModelScope.launch { prefs.updateActiveCourseId(courseId) }
     }
 
@@ -145,12 +202,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedGlossaryCourseId.value = courseId
     }
 
+    fun selectActiveFolder(folderId: Long?) {
+        if (liveState.value.isRunning) {
+            _toastMessage.value = "请先结束当前录制再切换文件夹"
+            return
+        }
+        _activeFolderId.value = folderId
+        if (liveState.value.segments.isNotEmpty()) {
+            SessionController.clearIdleSession()
+        }
+    }
+
+    fun clearLiveCanvas() {
+        if (!liveState.value.isRunning) {
+            _activeFolderId.value = null
+            SessionController.clearIdleSession()
+        }
+    }
+
     fun setHistoryQuery(q: String) {
         _historyQuery.value = q
     }
 
-    fun startLecture(courseId: Long) {
-        LectureTranslationService.start(app, courseId)
+    fun startLecture(courseId: Long, folderId: Long? = _activeFolderId.value) {
+        LectureTranslationService.start(app, courseId, folderId)
     }
 
     fun pauseLecture() {
@@ -178,6 +253,156 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateNote(segmentId: Long, note: String) {
         viewModelScope.launch {
             db.transcriptSegmentDao().updateNote(segmentId, note.trim())
+        }
+    }
+
+    // Folder CRUD
+    fun createFolder(name: String, selectAfterCreate: Boolean = true, onCreated: ((Long) -> Unit)? = null) {
+        val clean = name.trim()
+        if (clean.isEmpty()) {
+            _toastMessage.value = "请输入文件夹名称"
+            return
+        }
+        viewModelScope.launch {
+            val id = db.folderDao().insert(FolderEntity(name = clean))
+            if (selectAfterCreate && !liveState.value.isRunning) {
+                _activeFolderId.value = id
+            }
+            onCreated?.invoke(id)
+            _toastMessage.value = "已创建「$clean」"
+        }
+    }
+
+    fun renameFolder(folderId: Long, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            db.folderDao().updateName(folderId, clean)
+        }
+    }
+
+    fun toggleFolderCollapsed(folder: FolderEntity) {
+        viewModelScope.launch {
+            db.folderDao().updateCollapsed(folder.id, !folder.collapsed)
+        }
+    }
+
+    fun expandFolder(folderId: Long) {
+        viewModelScope.launch {
+            db.folderDao().updateCollapsed(folderId, false)
+        }
+    }
+
+    fun deleteFolder(folder: FolderEntity) {
+        viewModelScope.launch {
+            db.withTransaction {
+                db.lectureSessionDao().clearFolderFromSessions(folder.id)
+                db.folderDao().deleteById(folder.id)
+            }
+            if (_activeFolderId.value == folder.id) {
+                _activeFolderId.value = null
+            }
+            _toastMessage.value = "已删除文件夹「${folder.name}」"
+        }
+    }
+
+    fun moveSessionToFolder(sessionId: Long, folderId: Long?, folderName: String? = null) {
+        viewModelScope.launch {
+            db.lectureSessionDao().updateFolder(sessionId, folderId)
+            if (folderId != null) {
+                db.folderDao().updateCollapsed(folderId, false)
+            }
+            _toastMessage.value = if (folderId == null) "已移出文件夹" else "已移至「${folderName ?: "文件夹"}」"
+        }
+    }
+
+    fun changeSessionCourse(sessionId: Long, course: CourseEntity) {
+        viewModelScope.launch {
+            db.lectureSessionDao().updateCourse(sessionId, course.id, course.name)
+            _toastMessage.value = "已切换至「${course.name}」"
+        }
+    }
+
+    fun updateSessionSummary(sessionId: Long, markdown: String) {
+        viewModelScope.launch {
+            db.lectureSessionDao().updateSummary(sessionId, markdown.trim())
+            _toastMessage.value = "总结已保存"
+        }
+    }
+
+    suspend fun getSessionSegmentsOnce(sessionId: Long): List<TranscriptSegmentEntity> =
+        db.transcriptSegmentDao().getBySession(sessionId)
+
+    fun manualAiTitleSession(session: LectureSessionEntity) {
+        if (!settings.value.hasAnyLlmKey()) {
+            _toastMessage.value = "请先在「设置」中配置 LLM API Key"
+            return
+        }
+        viewModelScope.launch {
+            _aiTitlingSessionId.value = session.id
+            try {
+                val segs = db.transcriptSegmentDao().getBySession(session.id)
+                if (segs.isEmpty()) {
+                    _toastMessage.value = "本节暂无转写内容"
+                    return@launch
+                }
+                _toastMessage.value = "正在生成标题…"
+                val res = runWithLlmFailover { baseUrl, apiKey, model ->
+                    app.translationCoordinator.llmTranslator.generateLectureTitle(
+                        courseName = session.courseName,
+                        segments = segs,
+                        baseUrl = baseUrl,
+                        apiKey = apiKey,
+                        model = model
+                    )
+                }
+                res.fold(
+                    onSuccess = { aiTitle ->
+                        db.lectureSessionDao().updateTitle(session.id, aiTitle)
+                        _toastMessage.value = "已命名：$aiTitle"
+                    },
+                    onFailure = { err ->
+                        _toastMessage.value = "命名失败：${err.message}"
+                    }
+                )
+            } finally {
+                _aiTitlingSessionId.value = null
+            }
+        }
+    }
+
+    // Backup Export / Import (compatible with Web UI `arcflow-backup` v2)
+    suspend fun buildBackupJson(): Result<Pair<String, BackupStats>> {
+        _backupBusy.value = true
+        return try {
+            val currentSettings = loadCurrentSettings()
+            Result.success(BackupManager.exportBackupJson(db, currentSettings))
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            _backupBusy.value = false
+        }
+    }
+
+    fun importBackupJson(rawJson: String, onSuccess: ((BackupStats) -> Unit)? = null) {
+        if (liveState.value.isRunning) {
+            _toastMessage.value = "请先结束当前录制再导入备份"
+            return
+        }
+        viewModelScope.launch {
+            _backupBusy.value = true
+            try {
+                val stats = BackupManager.importBackupJson(db, prefs, rawJson)
+                _activeFolderId.value = null
+                _selectedGlossaryCourseId.value = null
+                SessionController.clearIdleSession()
+                _toastMessage.value = "已恢复 ${stats.sessions} 堂课 · ${stats.terms} 条术语"
+                onSuccess?.invoke(stats)
+            } catch (t: Throwable) {
+                _toastMessage.value = "导入失败：${t.message ?: "文件无效"}"
+            } finally {
+                _backupBusy.value = false
+            }
         }
     }
 
@@ -215,15 +440,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 engine = outcome.engineLabel,
                 matchedTermsJson = GlossaryMatcher.encodeMatchedTerms(matched.matchedTerms)
             )
-            _toastMessage.value = "已重新翻译（${outcome.engineLabel}）"
+            _toastMessage.value = "已重译 · ${outcome.engineLabel}"
         }
     }
 
     fun batchPolishSession(session: LectureSessionEntity, onlyDegraded: Boolean) {
         if (_polishingProgress.value != null) return
         val s = settings.value
-        val hasLlm = s.llmApiKey.isNotBlank() || (s.backupLlmEnabled && s.backupLlmApiKey.isNotBlank())
-        if (!hasLlm) {
+        if (!s.hasAnyLlmKey()) {
             _toastMessage.value = "请先在「设置」中填写主力或备用 LLM API Key"
             return
         }
@@ -280,7 +504,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-                _toastMessage.value = "精译完成：$succeeded / $total 句已更新"
+                _toastMessage.value = "已精译 $succeeded/$total 句"
             } finally {
                 _polishingProgress.value = null
             }
@@ -299,7 +523,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             _selectedGlossaryCourseId.value = id
-            _toastMessage.value = "已创建课程：$name"
+            _toastMessage.value = "已创建 $name"
         }
     }
 
@@ -323,16 +547,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteCourse(course: CourseEntity) {
         if (liveState.value.isRunning && liveState.value.courseId == course.id) {
-            _toastMessage.value = "正在录制该课程，请先结束录制后再删除"
+            _toastMessage.value = "请先结束当前录制"
             return
         }
         if (courses.value.size <= 1) {
-            _toastMessage.value = "至少需保留一个课程"
+            _toastMessage.value = "至少保留一个课程"
             return
         }
         viewModelScope.launch {
             if (db.courseDao().count() <= 1) {
-                _toastMessage.value = "至少需保留一个课程"
+                _toastMessage.value = "至少保留一个课程"
                 return@launch
             }
             val fallback = courses.value.firstOrNull { it.id != course.id }
@@ -341,18 +565,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (settings.value.activeCourseId == course.id && fallback != null) {
                 prefs.updateActiveCourseId(fallback.id)
             }
-            _toastMessage.value = "已删除课程：${course.name}"
+            _toastMessage.value = "已删除 ${course.name}"
         }
     }
 
     fun addOrUpdateTerm(term: TermEntity) {
         viewModelScope.launch {
             if (term.id == 0L) {
-                db.termDao().insert(term.copy(englishTerm = term.englishTerm.trim(), chineseTranslation = term.chineseTranslation.trim()))
+                db.termDao().insert(
+                    term.copy(
+                        englishTerm = term.englishTerm.trim(),
+                        chineseTranslation = term.chineseTranslation.trim()
+                    )
+                )
             } else {
-                db.termDao().update(term.copy(englishTerm = term.englishTerm.trim(), chineseTranslation = term.chineseTranslation.trim()))
+                db.termDao().update(
+                    term.copy(
+                        englishTerm = term.englishTerm.trim(),
+                        chineseTranslation = term.chineseTranslation.trim()
+                    )
+                )
             }
-            _toastMessage.value = "已保存术语：${term.englishTerm}"
+            _toastMessage.value = "已保存 ${term.englishTerm.trim()}"
         }
     }
 
@@ -380,11 +614,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (batch.isEmpty()) {
-                _toastMessage.value = "未识别到有效术语行（格式：英文,中文）"
+                _toastMessage.value = "未识别到有效内容"
                 return@launch
             }
-            db.termDao().insertAll(batch)
-            _toastMessage.value = "已导入 ${batch.size} 条术语（自动跳过重复项）"
+            val inserted = db.termDao().insertAll(batch).count { it != -1L }
+            _toastMessage.value = "已导入 $inserted 条"
         }
     }
 
@@ -425,8 +659,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     notes = it.notes.trim()
                 )
             }
-            db.termDao().insertAll(entities)
-            _toastMessage.value = "已添加 ${entities.size} 个 AI 提取术语"
+            val added = db.termDao().insertAll(entities).count { it != -1L }
+            _toastMessage.value = "已添加 $added 条"
         }
     }
 
@@ -446,7 +680,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSession(sessionId: Long) {
         viewModelScope.launch {
             db.lectureSessionDao().deleteById(sessionId)
-            _toastMessage.value = "已删除课程记录"
+            if (liveState.value.sessionId == sessionId && !liveState.value.isRunning) {
+                SessionController.clearIdleSession()
+            }
+            _toastMessage.value = "已删除"
         }
     }
 
@@ -470,10 +707,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.fold(
                 onSuccess = { md ->
                     db.lectureSessionDao().updateSummary(session.id, md)
-                    _toastMessage.value = "课后 AI 总结已生成"
+                    _toastMessage.value = "AI 总结已生成"
                 },
                 onFailure = { err ->
-                    _toastMessage.value = "生成总结失败：${err.message}"
+                    _toastMessage.value = "生成失败：${err.message}"
                 }
             )
         }

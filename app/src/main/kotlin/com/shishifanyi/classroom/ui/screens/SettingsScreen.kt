@@ -1,68 +1,117 @@
 package com.shishifanyi.classroom.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shishifanyi.classroom.data.backup.BackupManager
 import com.shishifanyi.classroom.data.prefs.LLM_PRESETS
 import com.shishifanyi.classroom.data.prefs.TranslationMode
 import com.shishifanyi.classroom.ui.MainViewModel
+import com.shishifanyi.classroom.ui.components.ArcSegmentedControl
+import com.shishifanyi.classroom.ui.theme.ArcFlowTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class SettingsPane(val label: String, val icon: ImageVector) {
+    ASR("语音识别", Icons.Outlined.Mic),
+    LLM("翻译引擎", Icons.Outlined.AutoAwesome),
+    GENERAL("通用", Icons.Outlined.Tune)
+}
 
 @Composable
-fun SettingsScreen(viewModel: MainViewModel) {
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    initialPane: SettingsPane = SettingsPane.ASR,
+    onClose: () -> Unit,
+    onBackupRestored: () -> Unit
+) {
+    val colors = ArcFlowTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
     val dgTesting by viewModel.deepgramTesting.collectAsStateWithLifecycle()
     val dgTestResult by viewModel.deepgramTestResult.collectAsStateWithLifecycle()
     val llmTesting by viewModel.llmTesting.collectAsStateWithLifecycle()
     val llmTestResult by viewModel.llmTestResult.collectAsStateWithLifecycle()
     val backupTesting by viewModel.backupLlmTesting.collectAsStateWithLifecycle()
     val backupTestResult by viewModel.backupLlmTestResult.collectAsStateWithLifecycle()
+    val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
+
+    var activePane by remember(initialPane) { mutableStateOf(initialPane) }
+    var advancedExpanded by remember { mutableStateOf(false) }
 
     var dgKey by remember { mutableStateOf(settings.deepgramApiKey) }
     var dgKeyVisible by remember { mutableStateOf(false) }
@@ -77,6 +126,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
     var bkModel by remember { mutableStateOf(settings.backupLlmModel) }
     var bkKeyVisible by remember { mutableStateOf(false) }
 
+    var pendingImportJson by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         val loaded = viewModel.loadCurrentSettings()
         dgKey = loaded.deepgramApiKey
@@ -88,460 +139,713 @@ fun SettingsScreen(viewModel: MainViewModel) {
         bkModel = loaded.backupLlmModel
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        Surface(color = MaterialTheme.colorScheme.surface) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(
-                    "PREFERENCES",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 10.sp,
-                        letterSpacing = 1.8.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text("设置与接口配置", style = MaterialTheme.typography.titleLarge)
-            }
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            viewModel.buildBackupJson().fold(
+                onSuccess = { (jsonStr, stats) ->
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            context.contentResolver.openOutputStream(uri)?.use { os ->
+                                os.write(jsonStr.toByteArray(Charsets.UTF_8))
+                            } ?: error("无法写入目标文件")
+                        }
+                    }.fold(
+                        onSuccess = {
+                            viewModel.emitToast("已导出备份（${stats.sessions} 堂课 · ${stats.terms} 条术语）")
+                        },
+                        onFailure = { err ->
+                            viewModel.emitToast("导出失败：${err.message}")
+                        }
+                    )
+                },
+                onFailure = { err ->
+                    viewModel.emitToast("导出失败：${err.message}")
+                }
+            )
         }
-        HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outline)
+    }
 
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: error("无法读取备份文件")
+                }
+                BackupManager.parseAndValidate(raw)
+                raw
+            }.fold(
+                onSuccess = { validatedRaw -> pendingImportJson = validatedRaw },
+                onFailure = { err -> viewModel.emitToast("导入失败：${err.message}") }
+            )
+        }
+    }
+
+    Surface(
+        color = colors.bg,
+        modifier = Modifier.fillMaxSize()
+    ) {
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
         ) {
-            // Card 01: ASR
-            SettingsCard("01", "Deepgram 语音识别（ASR · 需联网）") {
+            // Settings Topbar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(start = 18.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
-                    "负责将教室英文语音实时转写为英文字幕，独立于下方的文本翻译引擎。",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "设置",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                    color = colors.text
                 )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = dgKey,
-                    onValueChange = {
-                        dgKey = it
-                        viewModel.updateDeepgram(apiKey = it)
-                    },
-                    label = { Text("Deepgram API Key") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    visualTransformation = if (dgKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { dgKeyVisible = !dgKeyVisible }) {
-                            Icon(
-                                if (dgKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "显示或隐藏 Key"
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                Text("识别模型", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = settings.deepgramModel == "nova-3",
-                        onClick = { viewModel.updateDeepgram(model = "nova-3") },
-                        label = { Text("nova-3 · 热词增强") }
-                    )
-                    FilterChip(
-                        selected = settings.deepgramModel == "nova-2",
-                        onClick = { viewModel.updateDeepgram(model = "nova-2") },
-                        label = { Text("nova-2 · 兼容") }
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                SliderLabel("VAD 断句静音阈值", "${settings.endpointingMs} ms")
-                Slider(
-                    value = settings.endpointingMs.toFloat(),
-                    onValueChange = { viewModel.updateDeepgram(endpointingMs = it.toInt()) },
-                    valueRange = 200f..1500f,
-                    steps = 12
-                )
-                SliderLabel("UtteranceEnd 句末判定", "${settings.utteranceEndMs} ms")
-                Slider(
-                    value = settings.utteranceEndMs.toFloat(),
-                    onValueChange = { viewModel.updateDeepgram(utteranceEndMs = it.toInt()) },
-                    valueRange = 1000f..3000f,
-                    steps = 7
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("教室远场自动增益（AGC）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text("坐后排时增强老师人声并抑制削波", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = settings.agcEnabled, onCheckedChange = { viewModel.updateAudio(it) })
-                }
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { viewModel.testDeepgramKey(dgKey) },
-                    enabled = !dgTesting,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
-                ) {
-                    if (dgTesting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text("测试 Deepgram 连接")
-                }
-                dgTestResult?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(it, style = MaterialTheme.typography.bodyMedium)
+                IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭设置", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                 }
             }
 
-            // Card 02: Failover Translation
-            SettingsCard("02", "文本翻译（主备 LLM 容灾 + 术语保护）") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TranslationMode.entries.forEach { mode ->
-                        val selected = settings.translationMode == mode
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.outline
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { viewModel.updateTranslation(mode = mode) }
+            HorizontalDivider(thickness = 0.8.dp, color = colors.border)
+
+            // 3-Tab Pill Bar (matches Web UI mobile Settings nav)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.sidebarBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SettingsPane.entries.forEach { pane ->
+                    val active = pane == activePane
+                    Surface(
+                        shape = CircleShape,
+                        color = if (active) colors.surfaceActive else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .clickable { activePane = pane }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                RadioButton(
-                                    selected = selected,
-                                    onClick = { viewModel.updateTranslation(mode = mode) }
-                                )
-                                Column(modifier = Modifier.padding(top = 10.dp, end = 6.dp)) {
-                                    Text(mode.label, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text(mode.description, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text("主力 LLM 预设（OpenAI 兼容接口）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
-                val matchesNamedPreset = LLM_PRESETS.any {
-                    it.baseUrl.isNotEmpty() && llmBaseUrl.startsWith(it.baseUrl)
-                }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LLM_PRESETS.forEach { preset ->
-                        FilterChip(
-                            selected = if (preset.baseUrl.isNotEmpty()) {
-                                llmBaseUrl.startsWith(preset.baseUrl)
-                            } else {
-                                !matchesNamedPreset
-                            },
-                            onClick = {
-                                if (preset.baseUrl.isNotEmpty()) {
-                                    llmBaseUrl = preset.baseUrl
-                                    llmModel = preset.model
-                                    viewModel.updateTranslation(baseUrl = preset.baseUrl, model = preset.model)
-                                } else if (matchesNamedPreset) {
-                                    llmBaseUrl = "https://"
-                                    viewModel.updateTranslation(baseUrl = "https://")
-                                }
-                            },
-                            label = { Text(preset.name) }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = llmBaseUrl,
-                    onValueChange = {
-                        llmBaseUrl = it
-                        viewModel.updateTranslation(baseUrl = it)
-                    },
-                    label = { Text("主力 Base URL") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = llmModel,
-                    onValueChange = {
-                        llmModel = it
-                        viewModel.updateTranslation(model = it)
-                    },
-                    label = { Text("主力模型名称") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = llmApiKey,
-                    onValueChange = {
-                        llmApiKey = it
-                        viewModel.updateTranslation(apiKey = it)
-                    },
-                    label = { Text("主力 LLM API Key（可选）") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    visualTransformation = if (llmKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { llmKeyVisible = !llmKeyVisible }) {
                             Icon(
-                                if (llmKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "显示或隐藏 Key"
+                                pane.icon,
+                                contentDescription = null,
+                                tint = if (active) colors.text else colors.textSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = pane.label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (active) colors.text else colors.textSecondary,
+                                maxLines = 1
                             )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = { viewModel.testLlmTranslation(llmBaseUrl, llmApiKey, llmModel) },
-                    enabled = !llmTesting && llmApiKey.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
-                ) {
-                    if (llmTesting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
                     }
-                    Text("测试主力 EE/EV 专业句翻译")
                 }
-                llmTestResult?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(it, style = MaterialTheme.typography.bodyMedium)
-                }
+            }
 
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outline)
-                Spacer(Modifier.height(10.dp))
+            HorizontalDivider(thickness = 0.8.dp, color = colors.border)
 
-                // Backup LLM Failover subsection
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("启用备用 LLM 容灾线路", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        Text("主力超时（12s）或报错时自动无感切换", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = settings.backupLlmEnabled,
-                        onCheckedChange = { viewModel.updateBackupTranslation(enabled = it) }
-                    )
-                }
-
-                AnimatedVisibility(visible = settings.backupLlmEnabled) {
-                    Column(modifier = Modifier.padding(top = 10.dp)) {
-                        val bkMatchesNamedPreset = LLM_PRESETS.any {
-                            it.baseUrl.isNotEmpty() && bkBaseUrl.startsWith(it.baseUrl)
-                        }
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            LLM_PRESETS.forEach { preset ->
-                                FilterChip(
-                                    selected = if (preset.baseUrl.isNotEmpty()) {
-                                        bkBaseUrl.startsWith(preset.baseUrl)
-                                    } else {
-                                        !bkMatchesNamedPreset
-                                    },
-                                    onClick = {
-                                        if (preset.baseUrl.isNotEmpty()) {
-                                            bkBaseUrl = preset.baseUrl
-                                            bkModel = preset.model
-                                            viewModel.updateBackupTranslation(baseUrl = preset.baseUrl, model = preset.model)
-                                        } else if (bkMatchesNamedPreset) {
-                                            bkBaseUrl = "https://"
-                                            viewModel.updateBackupTranslation(baseUrl = "https://")
-                                        }
-                                    },
-                                    label = { Text(preset.name) }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
+            // Active Settings Pane Content
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                when (activePane) {
+                    SettingsPane.ASR -> {
+                        SettingsFieldLabel("Deepgram API Key")
                         OutlinedTextField(
-                            value = bkBaseUrl,
+                            value = dgKey,
                             onValueChange = {
-                                bkBaseUrl = it
-                                viewModel.updateBackupTranslation(baseUrl = it)
+                                dgKey = it
+                                viewModel.updateDeepgram(apiKey = it)
                             },
-                            label = { Text("备用 Base URL") },
+                            placeholder = { Text("粘贴 Key") },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = bkModel,
-                            onValueChange = {
-                                bkModel = it
-                                viewModel.updateBackupTranslation(model = it)
-                            },
-                            label = { Text("备用模型名称（如 glm-4-flash）") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = bkApiKey,
-                            onValueChange = {
-                                bkApiKey = it
-                                viewModel.updateBackupTranslation(apiKey = it)
-                            },
-                            label = { Text("备用 LLM API Key") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            visualTransformation = if (bkKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                            shape = RoundedCornerShape(10.dp),
+                            visualTransformation = if (dgKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
-                                IconButton(onClick = { bkKeyVisible = !bkKeyVisible }) {
+                                IconButton(onClick = { dgKeyVisible = !dgKeyVisible }) {
                                     Icon(
-                                        if (bkKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = "显示或隐藏 Key"
+                                        if (dgKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "显示或隐藏",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { viewModel.testBackupLlmTranslation(bkBaseUrl, bkApiKey, bkModel) },
-                            enabled = !backupTesting && bkApiKey.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().height(46.dp)
-                        ) {
-                            if (backupTesting) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text("测试备用线路")
+
+                        SettingsRow("识别模型") {
+                            ArcSegmentedControl(
+                                options = listOf("nova-3" to "nova-3", "nova-2" to "nova-2"),
+                                selected = settings.deepgramModel,
+                                onSelect = { viewModel.updateDeepgram(model = it) }
+                            )
                         }
-                        backupTestResult?.let {
-                            Spacer(Modifier.height(8.dp))
-                            Text(it, style = MaterialTheme.typography.bodyMedium)
+
+                        SettingsRow("远场自动增益 (AGC)") {
+                            Switch(
+                                checked = settings.agcEnabled,
+                                onCheckedChange = { viewModel.updateAudio(it) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = colors.live, checkedThumbColor = Color.White)
+                            )
+                        }
+
+                        // Collapsible Advanced Endpointing Accordion
+                        HorizontalDivider(thickness = 0.8.dp, color = colors.border)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { advancedExpanded = !advancedExpanded }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("断句参数", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = colors.text)
+                            Icon(
+                                if (advancedExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        AnimatedVisibility(visible = advancedExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SettingsSliderGroup(
+                                    label = "静音断句",
+                                    valueLabel = "${settings.endpointingMs} ms",
+                                    value = settings.endpointingMs.toFloat(),
+                                    range = 200f..1500f,
+                                    steps = 12,
+                                    onValueChange = { viewModel.updateDeepgram(endpointingMs = (it / 100f).toInt() * 100) }
+                                )
+                                SettingsSliderGroup(
+                                    label = "句末判定",
+                                    valueLabel = "${settings.utteranceEndMs} ms",
+                                    value = settings.utteranceEndMs.toFloat(),
+                                    range = 1000f..3000f,
+                                    steps = 9,
+                                    onValueChange = { viewModel.updateDeepgram(utteranceEndMs = (it / 200f).toInt() * 200) }
+                                )
+                            }
+                        }
+
+                        SettingsCapsuleAction(
+                            label = if (dgTesting) "连接中…" else "测试连接",
+                            loading = dgTesting,
+                            enabled = !dgTesting,
+                            onClick = { viewModel.testDeepgramKey(dgKey) }
+                        )
+
+                        dgTestResult?.let { res ->
+                            TestResultText(res)
+                        }
+                    }
+
+                    SettingsPane.LLM -> {
+                        SettingsRow("翻译模式") {
+                            ArcSegmentedControl(
+                                options = TranslationMode.entries.map { it to it.shortLabel },
+                                selected = settings.translationMode,
+                                onSelect = { viewModel.updateTranslation(mode = it) },
+                                compact = true
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsFieldLabel("服务商")
+                            LlmPresetGrid(
+                                currentBaseUrl = llmBaseUrl,
+                                onPick = { preset ->
+                                    if (preset.baseUrl.isNotEmpty()) {
+                                        llmBaseUrl = preset.baseUrl
+                                        llmModel = preset.model
+                                        viewModel.updateTranslation(baseUrl = preset.baseUrl, model = preset.model)
+                                    } else {
+                                        val matched = LLM_PRESETS.any { it.baseUrl.isNotEmpty() && llmBaseUrl.startsWith(it.baseUrl) }
+                                        if (matched) {
+                                            llmBaseUrl = "https://"
+                                            viewModel.updateTranslation(baseUrl = "https://")
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SettingsFieldLabel("Base URL")
+                            OutlinedTextField(
+                                value = llmBaseUrl,
+                                onValueChange = {
+                                    llmBaseUrl = it
+                                    viewModel.updateTranslation(baseUrl = it)
+                                },
+                                placeholder = { Text("https://api.deepseek.com/v1") },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SettingsFieldLabel("模型")
+                            OutlinedTextField(
+                                value = llmModel,
+                                onValueChange = {
+                                    llmModel = it
+                                    viewModel.updateTranslation(model = it)
+                                },
+                                placeholder = { Text("deepseek-chat") },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SettingsFieldLabel("API Key")
+                            OutlinedTextField(
+                                value = llmApiKey,
+                                onValueChange = {
+                                    llmApiKey = it
+                                    viewModel.updateTranslation(apiKey = it)
+                                },
+                                placeholder = { Text("可选") },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                                shape = RoundedCornerShape(10.dp),
+                                visualTransformation = if (llmKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { llmKeyVisible = !llmKeyVisible }) {
+                                        Icon(
+                                            if (llmKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = "显示或隐藏",
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        SettingsCapsuleAction(
+                            label = if (llmTesting) "测试中…" else "测试翻译",
+                            loading = llmTesting,
+                            enabled = !llmTesting && llmApiKey.isNotBlank(),
+                            onClick = { viewModel.testLlmTranslation(llmBaseUrl, llmApiKey, llmModel) }
+                        )
+
+                        llmTestResult?.let { TestResultText(it) }
+
+                        HorizontalDivider(thickness = 0.8.dp, color = colors.border)
+
+                        SettingsRow("备用线路") {
+                            Switch(
+                                checked = settings.backupLlmEnabled,
+                                onCheckedChange = { viewModel.updateBackupTranslation(enabled = it) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = colors.live, checkedThumbColor = Color.White)
+                            )
+                        }
+
+                        AnimatedVisibility(visible = settings.backupLlmEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.surfaceSubtle,
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    LlmPresetGrid(
+                                        currentBaseUrl = bkBaseUrl,
+                                        onPick = { preset ->
+                                            if (preset.baseUrl.isNotEmpty()) {
+                                                bkBaseUrl = preset.baseUrl
+                                                bkModel = preset.model
+                                                viewModel.updateBackupTranslation(baseUrl = preset.baseUrl, model = preset.model)
+                                            } else {
+                                                val matched = LLM_PRESETS.any { it.baseUrl.isNotEmpty() && bkBaseUrl.startsWith(it.baseUrl) }
+                                                if (matched) {
+                                                    bkBaseUrl = "https://"
+                                                    viewModel.updateBackupTranslation(baseUrl = "https://")
+                                                }
+                                            }
+                                        }
+                                    )
+
+                                    OutlinedTextField(
+                                        value = bkBaseUrl,
+                                        onValueChange = {
+                                            bkBaseUrl = it
+                                            viewModel.updateBackupTranslation(baseUrl = it)
+                                        },
+                                        label = { Text("备用 URL") },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = bkModel,
+                                        onValueChange = {
+                                            bkModel = it
+                                            viewModel.updateBackupTranslation(model = it)
+                                        },
+                                        label = { Text("备用模型") },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = bkApiKey,
+                                        onValueChange = {
+                                            bkApiKey = it
+                                            viewModel.updateBackupTranslation(apiKey = it)
+                                        },
+                                        label = { Text("备用 API Key") },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        visualTransformation = if (bkKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(onClick = { bkKeyVisible = !bkKeyVisible }) {
+                                                Icon(
+                                                    if (bkKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = "显示或隐藏",
+                                                    tint = colors.textSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    SettingsCapsuleAction(
+                                        label = if (backupTesting) "测试中…" else "测试备用",
+                                        loading = backupTesting,
+                                        enabled = !backupTesting && bkApiKey.isNotBlank(),
+                                        onClick = { viewModel.testBackupLlmTranslation(bkBaseUrl, bkApiKey, bkModel) }
+                                    )
+
+                                    backupTestResult?.let { TestResultText(it) }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsPane.GENERAL -> {
+                        SettingsRow("外观") {
+                            ArcSegmentedControl(
+                                options = listOf(true to "深色", false to "浅色"),
+                                selected = settings.cinemaDarkMode,
+                                onSelect = { viewModel.updateDisplay(cinemaDarkMode = it) }
+                            )
+                        }
+
+                        SettingsSliderGroup(
+                            label = "译文字号",
+                            valueLabel = "${settings.fontSizeSp} sp",
+                            value = settings.fontSizeSp.toFloat(),
+                            range = 14f..26f,
+                            steps = 11,
+                            onValueChange = { viewModel.updateDisplay(fontSizeSp = it.toInt()) }
+                        )
+
+                        SettingsRow("保持屏幕常亮") {
+                            Switch(
+                                checked = settings.keepScreenOn,
+                                onCheckedChange = { viewModel.updateDisplay(keepScreenOn = it) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = colors.live, checkedThumbColor = Color.White)
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 0.8.dp, color = colors.border)
+
+                        // Data Backup Export & Import (Cross-platform JSON compatible with Web UI)
+                        SettingsRow("数据备份") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SettingsCapsuleAction(
+                                    label = "导出备份",
+                                    loading = false,
+                                    enabled = !backupBusy,
+                                    onClick = { exportLauncher.launch(BackupManager.suggestedBackupFileName()) }
+                                )
+                                SettingsCapsuleAction(
+                                    label = "导入备份",
+                                    loading = false,
+                                    enabled = !backupBusy,
+                                    onClick = {
+                                        if (live.isRunning) {
+                                            viewModel.emitToast("请先结束当前录制再导入备份")
+                                        } else {
+                                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 0.8.dp, color = colors.border)
+
+                        // Quiet Footer
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("数据仅存本机", style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Transparent,
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/AIxiangshouzhe/ArcFlow"))
+                                            )
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text("GitHub", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                                    Icon(Icons.Rounded.NorthEast, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(13.dp))
+                                }
+                            }
                         }
                     }
                 }
             }
-
-            // Card 03: Display
-            SettingsCard("03", "显示与课堂体验") {
-                SliderLabel("译文字号", "${settings.fontSizeSp} sp")
-                Slider(
-                    value = settings.fontSizeSp.toFloat(),
-                    onValueChange = { viewModel.updateDisplay(fontSizeSp = it.toInt()) },
-                    valueRange = 14f..28f,
-                    steps = 6
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("黑曜石暗室护眼模式", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = settings.cinemaDarkMode, onCheckedChange = { viewModel.updateDisplay(cinemaDarkMode = it) })
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("上课时保持屏幕常亮", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = settings.keepScreenOn, onCheckedChange = { viewModel.updateDisplay(keepScreenOn = it) })
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
         }
+    }
+
+    // Confirm Backup Import Dialog
+    pendingImportJson?.let { raw ->
+        AlertDialog(
+            onDismissRequest = { pendingImportJson = null },
+            containerColor = colors.surfaceElevated,
+            title = { Text("导入备份", color = colors.text) },
+            text = {
+                Text(
+                    "导入备份将覆盖当前本地记录与术语库（API Key 保持不变），确定继续？",
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.ctaBg, contentColor = colors.ctaText),
+                    onClick = {
+                        pendingImportJson = null
+                        viewModel.importBackupJson(raw) { onBackupRestored() }
+                    }
+                ) { Text("确认导入") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportJson = null }) { Text("取消", color = colors.textSecondary) }
+            }
+        )
     }
 }
 
 @Composable
-private fun SliderLabel(label: String, value: String) {
+private fun SettingsFieldLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+        color = ArcFlowTheme.colors.textSecondary
+    )
+}
+
+@Composable
+private fun SettingsRow(
+    label: String,
+    trailing: @Composable () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(
-            shape = RoundedCornerShape(5.dp),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = ArcFlowTheme.colors.text
+        )
+        trailing()
+    }
+}
+
+@Composable
+private fun SettingsSliderGroup(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit
+) {
+    val colors = ArcFlowTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = colors.text)
             Text(
-                value,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                valueLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                color = colors.textMuted
+            )
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            steps = steps,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.text,
+                activeTrackColor = colors.text,
+                inactiveTrackColor = colors.borderStrong
+            )
+        )
+    }
+}
+
+@Composable
+private fun SettingsCapsuleAction(
+    label: String,
+    loading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = ArcFlowTheme.colors
+    Surface(
+        shape = CircleShape,
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, if (enabled) colors.borderStrong else colors.border),
+        modifier = Modifier
+            .height(36.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.8.dp, color = colors.text)
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                color = if (enabled) colors.text else colors.textMuted
             )
         }
     }
 }
 
 @Composable
-private fun SettingsCard(
-    stepIndex: String,
-    title: String,
-    content: @Composable () -> Unit
+private fun TestResultText(result: String) {
+    val colors = ArcFlowTheme.colors
+    val isOk = result.startsWith("验证通过") || result.startsWith("备用线路验证通过")
+    Text(
+        text = result,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 19.sp),
+        color = if (isOk) colors.live else colors.danger
+    )
+}
+
+/**
+ * Balanced 2-column flat capsule grid for the 8 LLM providers (matches Web UI mobile .preset-wrap).
+ */
+@Composable
+private fun LlmPresetGrid(
+    currentBaseUrl: String,
+    onPick: (com.shishifanyi.classroom.data.prefs.LlmPreset) -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-                ) {
-                    Text(
-                        text = stepIndex,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
+    val colors = ArcFlowTheme.colors
+    val matchesNamed = LLM_PRESETS.any { it.baseUrl.isNotEmpty() && currentBaseUrl.startsWith(it.baseUrl) }
+    val rows = remember { LLM_PRESETS.chunked(2) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                pair.forEach { preset ->
+                    val isActive = (preset.baseUrl.isNotEmpty() && currentBaseUrl.startsWith(preset.baseUrl)) ||
+                        (preset.baseUrl.isEmpty() && !matchesNamed)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isActive) colors.surfaceActive else Color.Transparent,
+                        border = BorderStroke(1.dp, if (isActive) colors.borderStrong else colors.border),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .clickable { onPick(preset) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text(
+                                text = preset.shortName,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (isActive) colors.text else colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.width(10.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium)
             }
-            Spacer(Modifier.height(12.dp))
-            content()
         }
     }
 }

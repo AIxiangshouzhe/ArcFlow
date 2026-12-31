@@ -43,9 +43,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -95,7 +92,9 @@ class LectureTranslationService : LifecycleService() {
         when (intent?.action) {
             ACTION_START -> {
                 val courseId = intent.getLongExtra(EXTRA_COURSE_ID, -1L)
-                startLectureSession(courseId)
+                val rawFolderId = intent.getLongExtra(EXTRA_FOLDER_ID, -1L)
+                val folderId = rawFolderId.takeIf { it > 0L }
+                startLectureSession(courseId, folderId)
             }
             ACTION_PAUSE -> togglePause(true)
             ACTION_RESUME -> togglePause(false)
@@ -105,7 +104,7 @@ class LectureTranslationService : LifecycleService() {
         return START_NOT_STICKY
     }
 
-    private fun startLectureSession(requestedCourseId: Long) {
+    private fun startLectureSession(requestedCourseId: Long, requestedFolderId: Long?) {
         if (SessionController.state.value.isRunning || isStopping.get() || !isStarting.compareAndSet(false, true)) return
 
         SessionController.update { it.copy(isStarting = true, statusMessage = "正在启动课堂录音…") }
@@ -135,6 +134,11 @@ class LectureTranslationService : LifecycleService() {
                 val resolvedCourseId = course?.id ?: 1L
                 currentCourseName = course?.name ?: "EE & EV 课堂"
 
+                val targetFolder = requestedFolderId?.let { app.database.folderDao().getById(it) }
+                if (targetFolder?.collapsed == true) {
+                    app.database.folderDao().updateCollapsed(targetFolder.id, false)
+                }
+
                 val courseTerms = app.database.termDao().getByCourse(resolvedCourseId)
                 val generalCourse = allCourses.firstOrNull { it.isGeneral }
                 val generalTerms = if (generalCourse != null && generalCourse.id != resolvedCourseId) {
@@ -158,12 +162,15 @@ class LectureTranslationService : LifecycleService() {
                 capturer.isPaused = false
                 capturer.agcEnabled = settings.agcEnabled
 
-                val titleDate = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(sessionStartMs))
+                val existingTitles = app.database.lectureSessionDao().getAll().map { it.title }
+                val cleanTitle = generateCleanSessionTitle(currentCourseName, existingTitles)
+
                 val sessionId = app.database.lectureSessionDao().insert(
                     LectureSessionEntity(
                         courseId = resolvedCourseId,
                         courseName = currentCourseName,
-                        title = "$currentCourseName · $titleDate",
+                        title = cleanTitle,
+                        folderId = targetFolder?.id,
                         startedAt = sessionStartMs
                     )
                 )
@@ -176,11 +183,12 @@ class LectureTranslationService : LifecycleService() {
                         isStopping = false,
                         isPaused = false,
                         sessionId = sessionId,
+                        folderId = targetFolder?.id,
                         courseId = resolvedCourseId,
                         courseName = currentCourseName,
                         elapsedSeconds = 0L,
                         asrState = AsrConnectionState.CONNECTING,
-                        statusMessage = "已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})",
+                        statusMessage = null,
                         audioLevel = 0f,
                         interimText = "",
                         activeKeytermCount = budget.selectedCount,
@@ -213,9 +221,9 @@ class LectureTranslationService : LifecycleService() {
                         SessionController.update {
                             it.copy(
                                 asrState = state,
-                                statusMessage = msg ?: if (state == AsrConnectionState.CONNECTED) {
-                                    "已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})"
-                                } else it.statusMessage
+                                statusMessage = if (state == AsrConnectionState.ERROR || state == AsrConnectionState.RECONNECTING) {
+                                    msg
+                                } else null
                             )
                         }
                         updateNotification(
@@ -359,7 +367,7 @@ class LectureTranslationService : LifecycleService() {
             }
             is DeepgramEvent.Error -> {
                 SessionController.update {
-                    it.copy(statusMessage = event.message)
+                    it.copy(asrState = AsrConnectionState.ERROR, statusMessage = event.message)
                 }
             }
             else -> Unit
@@ -451,6 +459,8 @@ class LectureTranslationService : LifecycleService() {
     private fun stopLectureSession() {
         if (!isStopping.compareAndSet(false, true)) return
         val sid = currentSessionId
+        val endedCourseName = currentCourseName
+        val settingsSnap = currentSettings
         val client = deepgramClient
         deepgramClient = null
         captureJob?.cancel()
@@ -460,7 +470,7 @@ class LectureTranslationService : LifecycleService() {
                 isStopping = true,
                 audioLevel = 0f,
                 interimText = "",
-                statusMessage = "正在保存尾句与翻译…"
+                statusMessage = null
             )
         }
 
@@ -474,15 +484,19 @@ class LectureTranslationService : LifecycleService() {
                     inFlightTranslations.toList().joinAll()
                 }
 
+                var expectedTitle = ""
+                var finalSegments = emptyList<TranscriptSegmentEntity>()
                 val finalCount = if (sid != null) {
-                    val count = app.database.transcriptSegmentDao().countBySession(sid)
+                    val existing = app.database.lectureSessionDao().getById(sid)
+                    expectedTitle = existing?.title.orEmpty()
+                    finalSegments = app.database.transcriptSegmentDao().getBySession(sid)
                     app.database.lectureSessionDao().updateProgress(
                         id = sid,
                         endedAt = System.currentTimeMillis(),
                         durationSec = elapsedSeconds,
-                        segmentCount = count
+                        segmentCount = finalSegments.size
                     )
-                    count
+                    finalSegments.size
                 } else {
                     seqCounter.get()
                 }
@@ -497,10 +511,15 @@ class LectureTranslationService : LifecycleService() {
                         audioLevel = 0f,
                         interimText = "",
                         asrState = AsrConnectionState.IDLE,
-                        statusMessage = "课程已保存（共 $finalCount 句）"
+                        statusMessage = null,
+                        segments = finalSegments
                     )
                 }
                 currentSessionId = null
+
+                if (sid != null && finalCount > 0) {
+                    autoTitleSessionInBackground(sid, endedCourseName, finalSegments, expectedTitle, settingsSnap)
+                }
             } finally {
                 isStopping.set(false)
                 SessionController.update { it.copy(isStopping = false) }
@@ -511,6 +530,49 @@ class LectureTranslationService : LifecycleService() {
                 }
             }
         }
+    }
+
+    private fun autoTitleSessionInBackground(
+        sessionId: Long,
+        courseName: String,
+        segments: List<TranscriptSegmentEntity>,
+        expectedTitle: String,
+        settings: AppSettings
+    ) {
+        if (!settings.hasAnyLlmKey()) return
+        val totalChars = segments.sumOf { it.englishText.trim().length }
+        if (totalChars < 20) return
+        app.applicationScope.launch {
+            val result = tryTitleWithFailover(courseName, segments, settings)
+            result.onSuccess { aiTitle ->
+                val current = app.database.lectureSessionDao().getById(sessionId) ?: return@onSuccess
+                if (expectedTitle.isNotBlank() && current.title != expectedTitle) return@onSuccess
+                app.database.lectureSessionDao().updateTitle(sessionId, aiTitle)
+            }
+        }
+    }
+
+    private suspend fun tryTitleWithFailover(
+        courseName: String,
+        segments: List<TranscriptSegmentEntity>,
+        settings: AppSettings
+    ): Result<String> {
+        var lastErr: Throwable? = null
+        if (settings.llmApiKey.isNotBlank()) {
+            val r = app.translationCoordinator.llmTranslator.generateLectureTitle(
+                courseName, segments, settings.llmBaseUrl, settings.llmApiKey, settings.llmModel
+            )
+            if (r.isSuccess) return r
+            lastErr = r.exceptionOrNull()
+        }
+        if (settings.backupLlmEnabled && settings.backupLlmApiKey.isNotBlank()) {
+            val r = app.translationCoordinator.llmTranslator.generateLectureTitle(
+                courseName, segments, settings.backupLlmBaseUrl, settings.backupLlmApiKey, settings.backupLlmModel
+            )
+            if (r.isSuccess) return r
+            lastErr = r.exceptionOrNull() ?: lastErr
+        }
+        return Result.failure(lastErr ?: IllegalStateException("未配置 LLM"))
     }
 
     private fun promoteToForeground(text: String, isPaused: Boolean) {
@@ -584,7 +646,7 @@ class LectureTranslationService : LifecycleService() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VoltCaption::LectureWakeLock").apply {
             setReferenceCounted(false)
-            acquire(4 * 60 * 60 * 1000L) // Up to 4 hours safety timeout
+            acquire(4 * 60 * 60 * 1000L)
         }
     }
 
@@ -616,11 +678,22 @@ class LectureTranslationService : LifecycleService() {
         const val ACTION_STOP = "com.shishifanyi.classroom.action.STOP"
         const val ACTION_STAR_LATEST = "com.shishifanyi.classroom.action.STAR_LATEST"
         const val EXTRA_COURSE_ID = "extra_course_id"
+        const val EXTRA_FOLDER_ID = "extra_folder_id"
 
-        fun start(context: Context, courseId: Long) {
+        fun generateCleanSessionTitle(courseName: String, existingTitles: Collection<String>): String {
+            val base = courseName.trim().ifEmpty { "课堂记录" }
+            val normalized = existingTitles.mapTo(HashSet()) { it.trim() }
+            if (base !in normalized) return base
+            var n = 2
+            while ("$base $n" in normalized) n++
+            return "$base $n"
+        }
+
+        fun start(context: Context, courseId: Long, folderId: Long? = null) {
             val intent = Intent(context, LectureTranslationService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_COURSE_ID, courseId)
+                if (folderId != null) putExtra(EXTRA_FOLDER_ID, folderId)
             }
             ContextCompat.startForegroundService(context, intent)
         }

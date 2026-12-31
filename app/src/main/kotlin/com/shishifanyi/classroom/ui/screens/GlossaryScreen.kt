@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,36 +13,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,8 +58,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,11 +69,14 @@ import com.shishifanyi.classroom.data.db.CourseEntity
 import com.shishifanyi.classroom.data.db.TermEntity
 import com.shishifanyi.classroom.translation.ExtractedTermCandidate
 import com.shishifanyi.classroom.ui.MainViewModel
-import com.shishifanyi.classroom.ui.theme.CinemaError
-import com.shishifanyi.classroom.ui.theme.CinemaSecondary
+import com.shishifanyi.classroom.ui.theme.ArcFlowTheme
 
 @Composable
-fun GlossaryScreen(viewModel: MainViewModel) {
+fun GlossaryScreen(
+    viewModel: MainViewModel,
+    onOpenDrawer: () -> Unit
+) {
+    val colors = ArcFlowTheme.colors
     val courses by viewModel.courses.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val selectedCourseIdRaw by viewModel.selectedGlossaryCourseId.collectAsStateWithLifecycle()
@@ -97,215 +107,277 @@ fun GlossaryScreen(viewModel: MainViewModel) {
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    editingTerm = TermEntity(
-                        courseId = activeCourseId,
-                        englishTerm = "",
-                        chineseTranslation = ""
-                    )
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "添加术语")
-            }
-        }
-    ) { innerPadding ->
-        Column(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Minimal Topbar
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+                .fillMaxWidth()
+                .height(54.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(
-                        "TERMINOLOGY",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 10.sp,
-                            letterSpacing = 1.8.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text("专业术语库（EE & EV）", style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        courses.forEach { course ->
-                            FilterChip(
-                                selected = course.id == activeCourseId,
-                                onClick = { viewModel.selectGlossaryCourse(course.id) },
-                                label = { Text(course.name) }
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { showAddCourseDialog = true },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("新建课程")
-                        }
-                        if (courses.size > 1 && selectedCourse != null) {
-                            OutlinedButton(
-                                onClick = { deletingCourse = selectedCourse },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, CinemaError.copy(alpha = 0.45f))
-                            ) {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = "删除当前课程",
-                                    tint = CinemaError,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("删除课程", color = CinemaError)
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // Token budget indicator card
-                    val ratio = if (budget.tokenLimit > 0) {
-                        budget.estimatedTokens.toFloat() / budget.tokenLimit.toFloat()
-                    } else 0f
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (budget.isNova3) "Nova-3 热词预算：${budget.selectedCount}/${budget.totalEnabledCount} 词"
-                                    else "Nova-2 关键词预算：${budget.selectedCount}/${budget.totalEnabledCount} 词",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "${budget.estimatedTokens} / ${budget.tokenLimit} ${if (budget.isNova3) "tokens" else "词"}",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = if (ratio > 0.9f) CinemaSecondary else MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            LinearProgressIndicator(
-                                progress = { ratio.coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                                trackColor = MaterialTheme.colorScheme.outline
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { showCsvDialog = true },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("批量导入")
-                        }
-                        Button(
-                            onClick = { showAiExtractDialog = true },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("课件 AI 提取")
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("搜索英文术语、中文译名或备注…") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenDrawer, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Rounded.Menu,
+                        contentDescription = "展开侧边栏",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "术语库",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
+                    color = colors.text
+                )
             }
-            HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outline)
 
+            IconButton(
+                onClick = { viewModel.updateDisplay(cinemaDarkMode = !settings.cinemaDarkMode) },
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    if (settings.cinemaDarkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                    contentDescription = "切换主题",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+
+        // Course Tabs Row + New/Delete Course Ops
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                courses.forEach { course ->
+                    val active = course.id == activeCourseId
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) colors.surfaceActive else Color.Transparent)
+                            .clickable { viewModel.selectGlossaryCourse(course.id) }
+                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = course.name,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (active) colors.text else colors.textSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showAddCourseDialog = true }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+                        Text("新课程", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                    }
+                }
+                if (courses.size > 1 && selectedCourse != null) {
+                    IconButton(
+                        onClick = { deletingCourse = selectedCourse },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.DeleteOutline,
+                            contentDescription = "删除当前课程",
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 0.8.dp, color = colors.border, modifier = Modifier.padding(top = 6.dp))
+
+        // Search + Budget + Action Capsule Toolbar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Clean Search Bar
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colors.surfaceSubtle,
+                border = BorderStroke(1.dp, colors.borderStrong),
+                modifier = Modifier.fillMaxWidth().height(38.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (searchQuery.isEmpty()) {
+                            Text("搜索术语", style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp, color = colors.text),
+                            cursorBrush = SolidColor(colors.text),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+
+            // Inline ASR Budget + Action Pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val ratio = if (budget.tokenLimit > 0) {
+                    (budget.estimatedTokens.toFloat() / budget.tokenLimit.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "${budget.selectedCount} 词 · ${budget.estimatedTokens}/${budget.tokenLimit}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = colors.textMuted
+                    )
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        modifier = Modifier.width(68.dp).height(4.dp).clip(CircleShape),
+                        color = if (ratio > 0.9f) colors.warn else colors.text,
+                        trackColor = colors.borderStrong
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GlossaryCapsuleButton("导入", primary = false) { showCsvDialog = true }
+                    GlossaryCapsuleButton("AI 提取", primary = false) { showAiExtractDialog = true }
+                    GlossaryCapsuleButton("添加", primary = true) {
+                        editingTerm = TermEntity(courseId = activeCourseId, englishTerm = "", chineseTranslation = "")
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 0.8.dp, color = colors.border)
+
+        // Minimalist Hairline-Divided Term Table
+        if (filteredTerms.isEmpty()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("暂无匹配术语", style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+            }
+        } else {
             LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 28.dp)
             ) {
                 items(filteredTerms, key = { it.id }) { term ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { editingTerm = term }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(term.englishTerm, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(term.chineseTranslation, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
-                                }
-                                if (term.notes.isNotBlank()) {
-                                    Spacer(Modifier.height(3.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Text(
-                                        term.notes,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = term.englishTerm,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = colors.text
+                                    )
+                                    Text(
+                                        text = term.chineseTranslation,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    if (term.boostInAsr) {
-                                        BadgeTag("ASR 热词", MaterialTheme.colorScheme.primary)
-                                    }
-                                    if (term.keepEnglish) {
-                                        BadgeTag("保留英文", CinemaSecondary)
+                                if (term.notes.isNotBlank()) {
+                                    Text(
+                                        text = term.notes,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                        color = colors.textMuted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (term.boostInAsr || term.keepEnglish) {
+                                    Row(
+                                        modifier = Modifier.padding(top = 3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (term.boostInAsr) QuietTermTag("热词")
+                                        if (term.keepEnglish) QuietTermTag("保留英文")
                                     }
                                 }
                             }
-                            IconButton(onClick = { editingTerm = term }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "编辑", modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                            IconButton(onClick = { editingTerm = term }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "编辑", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                             }
-                            IconButton(onClick = { viewModel.deleteTerm(term) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            IconButton(onClick = { viewModel.deleteTerm(term) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = colors.textMuted, modifier = Modifier.size(17.dp))
                             }
                         }
+                        HorizontalDivider(thickness = 0.7.dp, color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
                     }
                 }
             }
         }
     }
 
+    // Dialogs
     editingTerm?.let { initial ->
         TermEditDialog(
             initial = initial,
@@ -320,8 +392,8 @@ fun GlossaryScreen(viewModel: MainViewModel) {
     if (showAddCourseDialog) {
         AddCourseDialog(
             onDismiss = { showAddCourseDialog = false },
-            onCreate = { name, domain, desc ->
-                viewModel.addCourse(name, domain, desc)
+            onCreate = { name, domain ->
+                viewModel.addCourse(name, domain, "")
                 showAddCourseDialog = false
             }
         )
@@ -330,19 +402,22 @@ fun GlossaryScreen(viewModel: MainViewModel) {
     deletingCourse?.let { target ->
         AlertDialog(
             onDismissRequest = { deletingCourse = null },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("删除课程") },
+            containerColor = colors.surfaceElevated,
+            title = { Text("删除课程", color = colors.text) },
             text = {
-                Text("确定删除课程「${target.name}」吗？该课程下的 ${terms.size} 条专业术语也将一并删除（已保存的历史课堂记录不受影响）。")
+                Text(
+                    "删除「${target.name}」及其 ${terms.size} 条术语？历史课堂记录不受影响。",
+                    color = colors.textSecondary
+                )
             },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteCourse(target)
                     deletingCourse = null
-                }) { Text("删除", color = CinemaError) }
+                }) { Text("删除", color = colors.danger) }
             },
             dismissButton = {
-                TextButton(onClick = { deletingCourse = null }) { Text("取消") }
+                TextButton(onClick = { deletingCourse = null }) { Text("取消", color = colors.textSecondary) }
             }
         )
     }
@@ -374,17 +449,43 @@ fun GlossaryScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun BadgeTag(text: String, color: Color) {
+private fun GlossaryCapsuleButton(label: String, primary: Boolean, onClick: () -> Unit) {
+    val colors = ArcFlowTheme.colors
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (primary) colors.ctaBg else Color.Transparent,
+        border = if (primary) null else BorderStroke(1.dp, colors.borderStrong),
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (primary) colors.ctaText else colors.text
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuietTermTag(text: String) {
+    val colors = ArcFlowTheme.colors
     Surface(
         shape = RoundedCornerShape(5.dp),
-        color = color.copy(alpha = 0.12f),
-        border = BorderStroke(0.8.dp, color.copy(alpha = 0.28f))
+        color = Color.Transparent,
+        border = BorderStroke(0.8.dp, colors.border)
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.5.sp),
-            color = color,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+            color = colors.textMuted,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
         )
     }
 }
@@ -395,6 +496,7 @@ private fun TermEditDialog(
     onDismiss: () -> Unit,
     onSave: (TermEntity) -> Unit
 ) {
+    val colors = ArcFlowTheme.colors
     var en by remember { mutableStateOf(initial.englishTerm) }
     var zh by remember { mutableStateOf(initial.chineseTranslation) }
     var notes by remember { mutableStateOf(initial.notes) }
@@ -403,34 +505,67 @@ private fun TermEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(if (initial.id == 0L) "添加专业术语" else "编辑专业术语") },
+        containerColor = colors.surfaceElevated,
+        title = { Text(if (initial.id == 0L) "添加术语" else "编辑术语", color = colors.text) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = en, onValueChange = { en = it }, label = { Text("英文术语 *") }, singleLine = true)
-                OutlinedTextField(value = zh, onValueChange = { zh = it }, label = { Text("标准中文译名 *") }, singleLine = true)
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("备注/解释（可选）") })
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = en,
+                    onValueChange = { en = it },
+                    label = { Text("英文术语") },
+                    placeholder = { Text("SiC MOSFET") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = zh,
+                    onValueChange = { zh = it },
+                    label = { Text("中文译名") },
+                    placeholder = { Text("碳化硅场效应管") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("备注（可选）") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("译文保留英文括号", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = keepEn, onCheckedChange = { keepEn = it })
+                    Text("译文保留英文", style = MaterialTheme.typography.bodyMedium, color = colors.text)
+                    Switch(
+                        checked = keepEn,
+                        onCheckedChange = { keepEn = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = colors.live, checkedThumbColor = Color.White)
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("加入 Deepgram 热词", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = boostAsr, onCheckedChange = { boostAsr = it })
+                    Text("加入 ASR 热词", style = MaterialTheme.typography.bodyMedium, color = colors.text)
+                    Switch(
+                        checked = boostAsr,
+                        onCheckedChange = { boostAsr = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = colors.live, checkedThumbColor = Color.White)
+                    )
                 }
             }
         },
         confirmButton = {
             Button(
                 enabled = en.isNotBlank() && zh.isNotBlank(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.ctaBg, contentColor = colors.ctaText),
                 onClick = {
                     onSave(
                         initial.copy(
@@ -444,34 +579,57 @@ private fun TermEditDialog(
                 }
             ) { Text("保存") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
+        }
     )
 }
 
 @Composable
 private fun AddCourseDialog(
     onDismiss: () -> Unit,
-    onCreate: (String, String, String) -> Unit
+    onCreate: (String, String) -> Unit
 ) {
+    val colors = ArcFlowTheme.colors
     var name by remember { mutableStateOf("") }
     var domain by remember { mutableStateOf("Electrical Engineering & EV") }
-    var desc by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("新建课程术语库") },
+        containerColor = colors.surfaceElevated,
+        title = { Text("新建课程", color = colors.text) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("课程名称（如：电力系统分析）") }, singleLine = true)
-                OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text("学科领域") }, singleLine = true)
-                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("课程简介（可选）") })
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("课程名称") },
+                    placeholder = { Text("电力系统分析") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = domain,
+                    onValueChange = { domain = it },
+                    label = { Text("领域") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
-            Button(enabled = name.isNotBlank(), onClick = { onCreate(name, domain, desc) }) { Text("创建") }
+            Button(
+                enabled = name.isNotBlank(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.ctaBg, contentColor = colors.ctaText),
+                onClick = { onCreate(name, domain) }
+            ) { Text("创建") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
+        }
     )
 }
 
@@ -480,30 +638,32 @@ private fun CsvImportDialog(
     onDismiss: () -> Unit,
     onImport: (String) -> Unit
 ) {
+    val colors = ArcFlowTheme.colors
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("批量导入术语") },
+        containerColor = colors.surfaceElevated,
+        title = { Text("批量导入", color = colors.text) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    "每行一条，支持英文逗号、Tab 或等号分隔：\n示例：SVPWM,空间矢量脉宽调制,逆变器调制",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth().height(180.dp),
-                    placeholder = { Text("PMSM,永磁同步电机\nSOC,荷电状态") }
-                )
-            }
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text("每行一条：英文,中文,备注\nPMSM,永磁同步电机\nSOC,荷电状态") },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().height(160.dp)
+            )
         },
         confirmButton = {
-            Button(enabled = text.isNotBlank(), onClick = { onImport(text) }) { Text("导入") }
+            Button(
+                enabled = text.isNotBlank(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.ctaBg, contentColor = colors.ctaText),
+                onClick = { onImport(text) }
+            ) { Text("导入") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
+        }
     )
 }
 
@@ -515,6 +675,7 @@ private fun AiExtractTermsDialog(
     onSaveSelected: (List<ExtractedTermCandidate>) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = ArcFlowTheme.colors
     var slideText by remember { mutableStateOf("") }
     var candidates by remember { mutableStateOf<List<ExtractedTermCandidate>>(emptyList()) }
     var checked by remember { mutableStateOf<Set<Int>>(emptySet()) }
@@ -522,32 +683,27 @@ private fun AiExtractTermsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("从课件 AI 提取术语") },
+        containerColor = colors.surfaceElevated,
+        title = { Text("AI 课件提取", color = colors.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (candidates.isEmpty()) {
-                    Text(
-                        "粘贴本节课 PPT / 讲义 / 大纲英文内容，AI 会自动提取适合「$courseName」的高价值术语。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
                         value = slideText,
                         onValueChange = { slideText = it },
-                        modifier = Modifier.fillMaxWidth().height(160.dp),
-                        placeholder = { Text("粘贴英文课件文字…") }
+                        placeholder = { Text("粘贴英文课件 / PPT 文本（$courseName）…") },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(150.dp)
                     )
-                    errorMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium) }
+                    errorMsg?.let { Text(it, color = colors.danger, style = MaterialTheme.typography.labelSmall) }
                     if (isExtracting) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("正在提取术语…")
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.text)
+                            Text("提取中…", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                         }
                     }
                 } else {
-                    Text("已提取 ${candidates.size} 条，勾选要加入术语库的条目：", style = MaterialTheme.typography.labelMedium)
+                    Text("已提取 ${candidates.size} 条", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
                     LazyColumn(modifier = Modifier.height(220.dp)) {
                         items(candidates.size) { idx ->
                             val item = candidates[idx]
@@ -555,22 +711,18 @@ private fun AiExtractTermsDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        checked = if (isChecked) checked - idx else checked + idx
-                                    }
+                                    .clickable { checked = if (isChecked) checked - idx else checked + idx }
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Checkbox(
                                     checked = isChecked,
-                                    onCheckedChange = { on ->
-                                        checked = if (on) checked + idx else checked - idx
-                                    }
+                                    onCheckedChange = { on -> checked = if (on) checked + idx else checked - idx }
                                 )
                                 Column {
-                                    Text("${item.english} → ${item.chinese}", style = MaterialTheme.typography.bodyMedium)
+                                    Text("${item.english} · ${item.chinese}", style = MaterialTheme.typography.bodySmall, color = colors.text)
                                     if (item.notes.isNotBlank()) {
-                                        Text(item.notes, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(item.notes, style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
                                     }
                                 }
                             }
@@ -583,6 +735,8 @@ private fun AiExtractTermsDialog(
             if (candidates.isEmpty()) {
                 Button(
                     enabled = slideText.isNotBlank() && !isExtracting,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.ctaBg, contentColor = colors.ctaText),
                     onClick = {
                         errorMsg = null
                         onExtract(slideText) { res ->
@@ -595,16 +749,18 @@ private fun AiExtractTermsDialog(
                             )
                         }
                     }
-                ) { Text("开始提取") }
+                ) { Text("提取") }
             } else {
                 Button(
                     enabled = checked.isNotEmpty(),
-                    onClick = {
-                        onSaveSelected(candidates.filterIndexed { idx, _ -> checked.contains(idx) })
-                    }
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.ctaBg, contentColor = colors.ctaText),
+                    onClick = { onSaveSelected(candidates.filterIndexed { idx, _ -> checked.contains(idx) }) }
                 ) { Text("添加选中 (${checked.size})") }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = colors.textSecondary) }
+        }
     )
 }

@@ -211,6 +211,7 @@ class OpenAiCompatibleTranslator {
             2. **关键公式/原理与工程结论**（如有提及）
             3. **重点标记与批注回顾**（结合 ★ 重点句）
             4. **本节专业词汇表**（Markdown 表格：英文 | 中文 | 简要说明）
+            5. 所有数学公式、变量符号与变换矩阵请使用标准 LaTeX 语法：行内公式用 `${'$'}...${'$'}`，独立公式块用 `${'$'}${'$'}...${'$'}${'$'}`（独占一行）。
             使用简体中文，保持专业严谨、排版整洁。
         """.trimIndent()
 
@@ -225,6 +226,59 @@ class OpenAiCompatibleTranslator {
             userPrompt = userPrompt,
             temperature = 0.3
         )
+    }
+
+    suspend fun generateLectureTitle(
+        courseName: String,
+        segments: List<TranscriptSegmentEntity>,
+        baseUrl: String,
+        apiKey: String,
+        model: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写主力或备用 LLM API Key"))
+        if (segments.isEmpty()) return@withContext Result.failure(IllegalStateException("暂无转写内容"))
+
+        val sample = segments.take(28).joinToString("\n") { seg ->
+            val zh = seg.chineseText.takeIf { it.isNotBlank() && it != "翻译中…" }
+            if (zh != null) "${seg.englishText} / $zh" else seg.englishText
+        }.take(4200)
+
+        val systemPrompt = """
+            你是大学课堂记录助手。请根据课堂双语内容提炼一个简短、精准的中文主题标题。
+            要求：
+            1. 长度控制在 6～14 个字左右，核心英文专业缩写（如 SiC、PMSM、FOC、BMS、SVPWM）可直接保留。
+            2. 只输出标题本身，不要引号、书名号、序号、日期、时间或句尾标点。
+        """.trimIndent()
+
+        callChatCompletion(
+            client = liveClient,
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            model = model,
+            systemPrompt = systemPrompt,
+            userPrompt = "课程：$courseName\n\n课堂片段：\n$sample",
+            temperature = 0.2
+        ).mapCatching { raw ->
+            val cleaned = cleanAiTitle(raw)
+            if (cleaned.isBlank()) error("AI 未返回有效标题")
+            cleaned
+        }
+    }
+
+    companion object {
+        private val TITLE_PREFIX_REGEX = Regex("^(标题|主题)\\s*[:：]\\s*", RegexOption.IGNORE_CASE)
+        private val TITLE_LEADING_TRIM = Regex("^[\"'“”‘’「」『』《》【】\\s]+")
+        private val TITLE_TRAILING_TRIM = Regex("[\"'“”‘’「」『』《》【】。.!！?？\\s]+$")
+
+        fun cleanAiTitle(raw: String): String {
+            val firstLine = raw.lineSequence().firstOrNull().orEmpty()
+            return firstLine
+                .replace(TITLE_PREFIX_REGEX, "")
+                .replace(TITLE_LEADING_TRIM, "")
+                .replace(TITLE_TRAILING_TRIM, "")
+                .trim()
+                .take(32)
+        }
     }
 
     private fun callChatCompletion(
