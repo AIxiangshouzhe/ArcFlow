@@ -38,6 +38,7 @@
    - **Sideloadly（Windows / macOS，上手最快）**：电脑安装 [Sideloadly](https://sideloadly.io/) → 数据线连接 iPhone → 拖入 `ArcFlow-v1.1.0-unsigned.ipa` → 填入 Apple ID 点击 **Start** 自动签名安装。
    - **SideStore / AltStore（推荐长期使用）**：配置好 [SideStore](https://sidestore.io/)（支持手机端 Wi-Fi 自动续签）或 [AltStore](https://altstore.io/) → 在「My Apps」点击 `+` 导入 `.ipa` 安装。
    - **爱思助手 / 巨魔（TrollStore）等**：同样支持直接导入未签名 `.ipa` 进行签名或免签安装。
+   - **或者淘宝有得卖**
 3. **首次打开前信任证书与开发者模式**：
    - **信任证书**：前往 iPhone **「设置 → 通用 → VPN 与设备管理」**，点开你的 Apple ID 开发者描述文件并点击 **「信任」**。
    - **开启开发者模式（若系统提示）**：前往 **「设置 → 隐私与安全性 → 开发者模式」** 打开开关并按提示重启。
