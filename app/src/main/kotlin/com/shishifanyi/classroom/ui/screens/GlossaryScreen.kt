@@ -58,9 +58,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shishifanyi.classroom.data.db.CourseEntity
 import com.shishifanyi.classroom.data.db.TermEntity
 import com.shishifanyi.classroom.translation.ExtractedTermCandidate
 import com.shishifanyi.classroom.ui.MainViewModel
+import com.shishifanyi.classroom.ui.theme.CinemaError
 import com.shishifanyi.classroom.ui.theme.CinemaSecondary
 
 @Composable
@@ -79,6 +81,7 @@ fun GlossaryScreen(viewModel: MainViewModel) {
     var searchQuery by remember { mutableStateOf("") }
     var editingTerm by remember { mutableStateOf<TermEntity?>(null) }
     var showAddCourseDialog by remember { mutableStateOf(false) }
+    var deletingCourse by remember { mutableStateOf<CourseEntity?>(null) }
     var showCsvDialog by remember { mutableStateOf(false) }
     var showAiExtractDialog by remember { mutableStateOf(false) }
 
@@ -150,6 +153,22 @@ fun GlossaryScreen(viewModel: MainViewModel) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("新建课程")
+                        }
+                        if (courses.size > 1 && selectedCourse != null) {
+                            OutlinedButton(
+                                onClick = { deletingCourse = selectedCourse },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, CinemaError.copy(alpha = 0.45f))
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除当前课程",
+                                    tint = CinemaError,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("删除课程", color = CinemaError)
+                            }
                         }
                     }
 
@@ -304,6 +323,26 @@ fun GlossaryScreen(viewModel: MainViewModel) {
             onCreate = { name, domain, desc ->
                 viewModel.addCourse(name, domain, desc)
                 showAddCourseDialog = false
+            }
+        )
+    }
+
+    deletingCourse?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingCourse = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("删除课程") },
+            text = {
+                Text("确定删除课程「${target.name}」吗？该课程下的 ${terms.size} 条专业术语也将一并删除（已保存的历史课堂记录不受影响）。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteCourse(target)
+                    deletingCourse = null
+                }) { Text("删除", color = CinemaError) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingCourse = null }) { Text("取消") }
             }
         )
     }

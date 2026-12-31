@@ -295,6 +295,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteCourse(course: CourseEntity) {
+        if (liveState.value.isRunning && liveState.value.courseId == course.id) {
+            _toastMessage.value = "正在录制该课程，请先结束录制后再删除"
+            return
+        }
+        if (courses.value.size <= 1) {
+            _toastMessage.value = "至少需保留一个课程"
+            return
+        }
+        viewModelScope.launch {
+            val fallback = courses.value.firstOrNull { it.id != course.id }
+            db.courseDao().delete(course)
+            _selectedGlossaryCourseId.value = fallback?.id
+            if (settings.value.activeCourseId == course.id && fallback != null) {
+                prefs.updateActiveCourseId(fallback.id)
+            }
+            _toastMessage.value = "已删除课程：${course.name}"
+        }
+    }
+
     fun addOrUpdateTerm(term: TermEntity) {
         viewModelScope.launch {
             if (term.id == 0L) {

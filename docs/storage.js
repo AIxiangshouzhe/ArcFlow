@@ -159,6 +159,20 @@ class ArcFlowStore {
     );
   }
 
+  async deleteCourse(id) {
+    const db = await this.init();
+    const numId = Number(id);
+    const terms = await this.getTermsByCourse(numId);
+    const tx = db.transaction(["courses", "terms"], "readwrite");
+    tx.objectStore("courses").delete(numId);
+    const termStore = tx.objectStore("terms");
+    for (const t of terms) termStore.delete(t.id);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
   async getAllTerms() {
     const db = await this.init();
     return txReq(db.transaction("terms", "readonly").objectStore("terms").getAll());

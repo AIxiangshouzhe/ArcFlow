@@ -631,6 +631,8 @@ function renderGlossary() {
     };
   });
 
+  const delBtn = $("btnDeleteCourse");
+  if (delBtn) delBtn.disabled = state.courses.length <= 1;
   const { courseTerms, generalTerms } = getCourseAndGeneralTerms(state.glossaryCourseId);
   const budget = selectKeytermBudget(courseTerms, generalTerms, state.settings.deepgramModel);
   $("budgetLabel").textContent = budget.isNova3
@@ -760,6 +762,43 @@ function openNewCourseModal() {
           closeModal();
           renderGlossary();
           showToast(`已创建课程：${name}`);
+        },
+      },
+    ],
+  });
+}
+
+function openDeleteCourseModal() {
+  if (state.courses.length <= 1) {
+    return showToast("至少需保留一个课程");
+  }
+  const course = state.courses.find((c) => c.id === state.glossaryCourseId);
+  if (!course) return;
+  if (state.isRunning && state.courseId === course.id) {
+    return showToast("正在录制该课程，请先结束录制后再删除");
+  }
+  const termCount = state.allTerms.filter((t) => t.courseId === course.id).length;
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `<p style="margin:0;line-height:1.55">确定删除课程「<strong>${escapeHtml(course.name)}</strong>」吗？该课程下的 <strong>${termCount}</strong> 条专业术语也将一并删除（已保存的历史课堂记录不受影响）。</p>`;
+  openModal({
+    title: "删除课程",
+    bodyEl: wrap,
+    buttons: [
+      { label: "取消", className: "btn btn-outline", onClick: closeModal },
+      {
+        label: "删除",
+        className: "btn btn-danger",
+        onClick: async () => {
+          const fallback = state.courses.find((c) => c.id !== course.id);
+          await store.deleteCourse(course.id);
+          state.glossaryCourseId = fallback ? fallback.id : null;
+          if (state.settings.activeCourseId === course.id && fallback) {
+            state.settings = saveSettings({ activeCourseId: fallback.id });
+          }
+          await loadGlossaryData();
+          closeModal();
+          renderGlossary();
+          showToast(`已删除课程：${course.name}`);
         },
       },
     ],
@@ -1093,6 +1132,7 @@ function bindEvents() {
   };
 
   $("btnNewCourse").onclick = openNewCourseModal;
+  $("btnDeleteCourse").onclick = openDeleteCourseModal;
   $("btnAddTerm").onclick = () => openTermEditModal(null);
   $("btnCsvImport").onclick = openCsvImportModal;
   $("btnAiExtract").onclick = openAiExtractModal;
