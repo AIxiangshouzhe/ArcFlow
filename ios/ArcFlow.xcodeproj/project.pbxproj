@@ -1,0 +1,483 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		698F60BCFBA8D26028E5D1D0 /* ArcFlowApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04FC518D38EC27EDD44D7299 /* ArcFlowApp.swift */; };
+		59BD180F271CA4CA856283FE /* AudioCaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B07EDEDFE7AFC5391E407EE /* AudioCaptureService.swift */; };
+		A833FA07EEF7C7D73F59842B /* DeepgramStreamingClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E74D1B39B605DBFDECF493AB /* DeepgramStreamingClient.swift */; };
+		4BAB3386C7594C7423336569 /* GlossaryMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F472F97EC7C5BE25BC5AB95 /* GlossaryMatcher.swift */; };
+		30CB037ECD41D36397426CE0 /* KeytermBudgeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30640D9CAEC24641E352CD7F /* KeytermBudgeter.swift */; };
+		BC3D12BF47FBC439EB577ABB /* LectureExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 468776550D5C61336D1D9FB6 /* LectureExporter.swift */; };
+		2DBA2E61FEDA339E6B760D4E /* TranslatorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1017132353030536A27716 /* TranslatorService.swift */; };
+		A625FCFB6D52A3CBDC9BB14C /* UtteranceAssembler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485082B94D148F70BE206FC2 /* UtteranceAssembler.swift */; };
+		1E240C412E451A89F4845B7C /* ArcFlowDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08016B03EDBAB08F68B511AE /* ArcFlowDatabase.swift */; };
+		F91057491F6D0B1AB144254B /* PreloadedEeEvGlossary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A37EFC43A75F09917EE0BB00 /* PreloadedEeEvGlossary.swift */; };
+		1F52FBC95435F4033CC4BB35 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5B94396C16236D6C45CA15A /* SettingsStore.swift */; };
+		59757EE2F10164F12837199A /* ArcFlowModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FB5DBC1C797F68649C16B52 /* ArcFlowModels.swift */; };
+		5C05D167560CCAF536FFFF0F /* ArcFlowTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE722A372A9D9162722F8632 /* ArcFlowTheme.swift */; };
+		8D543511EC33A47F8F262922 /* EqualizerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 345BBD6100F75113CCDD0FED /* EqualizerView.swift */; };
+		1FA609D081FC931544CFC537 /* ArcFlowStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50039BF2DDD234583915F605 /* ArcFlowStore.swift */; };
+		B52ADE3FD4939A080C128B06 /* GlossaryWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 403CBBEEBF92E94AD71C5156 /* GlossaryWorkspaceView.swift */; };
+		0F87CBE71AFDB96985AC920F /* LiveClassroomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B00CA83D8A5D6F4910B2F41 /* LiveClassroomView.swift */; };
+		0F8B8B5AAC08A5DB4864B261 /* ModalsAndSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25A4A5A736DBBE55B40C3172 /* ModalsAndSheets.swift */; };
+		0A350CE1A9BE530CB47D37DD /* RootWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79374A0EADE19C483DB28C06 /* RootWorkspaceView.swift */; };
+		8294F1F737BAC0151FB91C9E /* SessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCDDAD4957CE02D4D0383041 /* SessionDetailView.swift */; };
+		3D706F34891506ACA2E890AB /* SettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 892A3AB2D84B8989035F1C76 /* SettingsSheetView.swift */; };
+		8FC09AD7D844E900BA7FB880 /* SidebarDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A88C9E52530C81C8B65892DB /* SidebarDrawerView.swift */; };
+		6B748275C7C7AEC7082AA147 /* SummarySheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 319F4A36CD00F0EC3D78CC19 /* SummarySheetView.swift */; };
+		2B09F674018833C8617F52B1 /* UtteranceRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EEA194A38F92192632B65F4 /* UtteranceRowView.swift */; };
+		2385CDB450EF4E9814F7538E /* ArcFlowCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52E1472AB30C008EA62C548E /* ArcFlowCoreTests.swift */; };
+		CFE9D72014C7366EEAC212E6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D7D56D567E9E54DD91C05CEC /* Assets.xcassets */; };
+		20C4ECAE6610DD0742DA9F20 /* katex in Resources */ = {isa = PBXBuildFile; fileRef = 5B54F0313FA338FAC100EB93 /* katex */; };
+		4AA5615074D965D19061295C /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B5B900F274652B266705312 /* libsqlite3.tbd */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D5D498E045F3FDED6879FBEC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1781F676DEDF5767F3243DB0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 147982BEBBBCF1EA792C8730;
+			remoteInfo = ArcFlow;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		04FC518D38EC27EDD44D7299 /* ArcFlowApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArcFlowApp.swift"; path = "ArcFlow/App/ArcFlowApp.swift"; sourceTree = "<group>"; };
+		4B07EDEDFE7AFC5391E407EE /* AudioCaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AudioCaptureService.swift"; path = "ArcFlow/Core/AudioCaptureService.swift"; sourceTree = "<group>"; };
+		E74D1B39B605DBFDECF493AB /* DeepgramStreamingClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DeepgramStreamingClient.swift"; path = "ArcFlow/Core/DeepgramStreamingClient.swift"; sourceTree = "<group>"; };
+		1F472F97EC7C5BE25BC5AB95 /* GlossaryMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GlossaryMatcher.swift"; path = "ArcFlow/Core/GlossaryMatcher.swift"; sourceTree = "<group>"; };
+		30640D9CAEC24641E352CD7F /* KeytermBudgeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeytermBudgeter.swift"; path = "ArcFlow/Core/KeytermBudgeter.swift"; sourceTree = "<group>"; };
+		468776550D5C61336D1D9FB6 /* LectureExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LectureExporter.swift"; path = "ArcFlow/Core/LectureExporter.swift"; sourceTree = "<group>"; };
+		CA1017132353030536A27716 /* TranslatorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TranslatorService.swift"; path = "ArcFlow/Core/TranslatorService.swift"; sourceTree = "<group>"; };
+		485082B94D148F70BE206FC2 /* UtteranceAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UtteranceAssembler.swift"; path = "ArcFlow/Core/UtteranceAssembler.swift"; sourceTree = "<group>"; };
+		08016B03EDBAB08F68B511AE /* ArcFlowDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArcFlowDatabase.swift"; path = "ArcFlow/Data/ArcFlowDatabase.swift"; sourceTree = "<group>"; };
+		A37EFC43A75F09917EE0BB00 /* PreloadedEeEvGlossary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PreloadedEeEvGlossary.swift"; path = "ArcFlow/Data/PreloadedEeEvGlossary.swift"; sourceTree = "<group>"; };
+		B5B94396C16236D6C45CA15A /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsStore.swift"; path = "ArcFlow/Data/SettingsStore.swift"; sourceTree = "<group>"; };
+		0FB5DBC1C797F68649C16B52 /* ArcFlowModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArcFlowModels.swift"; path = "ArcFlow/Models/ArcFlowModels.swift"; sourceTree = "<group>"; };
+		EE722A372A9D9162722F8632 /* ArcFlowTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArcFlowTheme.swift"; path = "ArcFlow/Theme/ArcFlowTheme.swift"; sourceTree = "<group>"; };
+		345BBD6100F75113CCDD0FED /* EqualizerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EqualizerView.swift"; path = "ArcFlow/Theme/EqualizerView.swift"; sourceTree = "<group>"; };
+		50039BF2DDD234583915F605 /* ArcFlowStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArcFlowStore.swift"; path = "ArcFlow/ViewModels/ArcFlowStore.swift"; sourceTree = "<group>"; };
+		403CBBEEBF92E94AD71C5156 /* GlossaryWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GlossaryWorkspaceView.swift"; path = "ArcFlow/Views/GlossaryWorkspaceView.swift"; sourceTree = "<group>"; };
+		1B00CA83D8A5D6F4910B2F41 /* LiveClassroomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LiveClassroomView.swift"; path = "ArcFlow/Views/LiveClassroomView.swift"; sourceTree = "<group>"; };
+		25A4A5A736DBBE55B40C3172 /* ModalsAndSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ModalsAndSheets.swift"; path = "ArcFlow/Views/ModalsAndSheets.swift"; sourceTree = "<group>"; };
+		79374A0EADE19C483DB28C06 /* RootWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RootWorkspaceView.swift"; path = "ArcFlow/Views/RootWorkspaceView.swift"; sourceTree = "<group>"; };
+		FCDDAD4957CE02D4D0383041 /* SessionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SessionDetailView.swift"; path = "ArcFlow/Views/SessionDetailView.swift"; sourceTree = "<group>"; };
+		892A3AB2D84B8989035F1C76 /* SettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsSheetView.swift"; path = "ArcFlow/Views/SettingsSheetView.swift"; sourceTree = "<group>"; };
+		A88C9E52530C81C8B65892DB /* SidebarDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SidebarDrawerView.swift"; path = "ArcFlow/Views/SidebarDrawerView.swift"; sourceTree = "<group>"; };
+		319F4A36CD00F0EC3D78CC19 /* SummarySheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SummarySheetView.swift"; path = "ArcFlow/Views/SummarySheetView.swift"; sourceTree = "<group>"; };
+		1EEA194A38F92192632B65F4 /* UtteranceRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UtteranceRowView.swift"; path = "ArcFlow/Views/UtteranceRowView.swift"; sourceTree = "<group>"; };
+		52E1472AB30C008EA62C548E /* ArcFlowCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArcFlowCoreTests.swift"; path = "ArcFlowTests/ArcFlowCoreTests.swift"; sourceTree = "<group>"; };
+		D7D56D567E9E54DD91C05CEC /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = "ArcFlow/Resources/Assets.xcassets"; sourceTree = "<group>"; };
+		5B54F0313FA338FAC100EB93 /* katex */ = {isa = PBXFileReference; lastKnownFileType = folder; name = katex; path = "ArcFlow/Resources/katex"; sourceTree = "<group>"; };
+		7C56D9BCA42E7632F0C46C98 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = "ArcFlow/App/Info.plist"; sourceTree = "<group>"; };
+		9B5B900F274652B266705312 /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
+		5141EFFF35ACD6C51F274E4D /* ArcFlow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ArcFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B1FE1D8CD16B2B7A229176FA /* ArcFlowTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ArcFlowTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C9CA6152344BFED51168D765 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4AA5615074D965D19061295C /* libsqlite3.tbd in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BCF62AAAE8CBDEA2F4FBFF3D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0A85897F1A32FE9B91C081CD = {
+			isa = PBXGroup;
+			children = (
+				3DFE442710E429386E53D077 /* ArcFlow */,
+				6AC0C623754F98C0A6294050 /* ArcFlowTests */,
+				C0976A34645B1F1D1480C9D8 /* Frameworks */,
+				B88D7E26791946AEFDCC8BB7 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		3DFE442710E429386E53D077 /* ArcFlow */ = {
+			isa = PBXGroup;
+			children = (
+				04FC518D38EC27EDD44D7299 /* ArcFlowApp.swift */,
+				4B07EDEDFE7AFC5391E407EE /* AudioCaptureService.swift */,
+				E74D1B39B605DBFDECF493AB /* DeepgramStreamingClient.swift */,
+				1F472F97EC7C5BE25BC5AB95 /* GlossaryMatcher.swift */,
+				30640D9CAEC24641E352CD7F /* KeytermBudgeter.swift */,
+				468776550D5C61336D1D9FB6 /* LectureExporter.swift */,
+				CA1017132353030536A27716 /* TranslatorService.swift */,
+				485082B94D148F70BE206FC2 /* UtteranceAssembler.swift */,
+				08016B03EDBAB08F68B511AE /* ArcFlowDatabase.swift */,
+				A37EFC43A75F09917EE0BB00 /* PreloadedEeEvGlossary.swift */,
+				B5B94396C16236D6C45CA15A /* SettingsStore.swift */,
+				0FB5DBC1C797F68649C16B52 /* ArcFlowModels.swift */,
+				EE722A372A9D9162722F8632 /* ArcFlowTheme.swift */,
+				345BBD6100F75113CCDD0FED /* EqualizerView.swift */,
+				50039BF2DDD234583915F605 /* ArcFlowStore.swift */,
+				403CBBEEBF92E94AD71C5156 /* GlossaryWorkspaceView.swift */,
+				1B00CA83D8A5D6F4910B2F41 /* LiveClassroomView.swift */,
+				25A4A5A736DBBE55B40C3172 /* ModalsAndSheets.swift */,
+				79374A0EADE19C483DB28C06 /* RootWorkspaceView.swift */,
+				FCDDAD4957CE02D4D0383041 /* SessionDetailView.swift */,
+				892A3AB2D84B8989035F1C76 /* SettingsSheetView.swift */,
+				A88C9E52530C81C8B65892DB /* SidebarDrawerView.swift */,
+				319F4A36CD00F0EC3D78CC19 /* SummarySheetView.swift */,
+				1EEA194A38F92192632B65F4 /* UtteranceRowView.swift */,
+				D7D56D567E9E54DD91C05CEC /* Assets.xcassets */,
+				5B54F0313FA338FAC100EB93 /* katex */,
+				7C56D9BCA42E7632F0C46C98 /* Info.plist */,
+			);
+			name = ArcFlow;
+			sourceTree = "<group>";
+		};
+		6AC0C623754F98C0A6294050 /* ArcFlowTests */ = {
+			isa = PBXGroup;
+			children = (
+				52E1472AB30C008EA62C548E /* ArcFlowCoreTests.swift */,
+			);
+			name = ArcFlowTests;
+			sourceTree = "<group>";
+		};
+		C0976A34645B1F1D1480C9D8 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				9B5B900F274652B266705312 /* libsqlite3.tbd */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		B88D7E26791946AEFDCC8BB7 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5141EFFF35ACD6C51F274E4D /* ArcFlow.app */,
+				B1FE1D8CD16B2B7A229176FA /* ArcFlowTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		147982BEBBBCF1EA792C8730 /* ArcFlow */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 94CF95064F0B2CB934AF2EA1 /* Build configuration list for PBXNativeTarget "ArcFlow" */;
+			buildPhases = (
+				8DAE9C34C85542F9903EEFA4 /* Sources */,
+				C9CA6152344BFED51168D765 /* Frameworks */,
+				214EAFDDECD4447341A419D4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ArcFlow;
+			productName = ArcFlow;
+			productReference = 5141EFFF35ACD6C51F274E4D /* ArcFlow.app */;
+			productType = "com.apple.product-type.application";
+		};
+		6B1EE4929AA8EB86A8119F32 /* ArcFlowTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 65823A05CFC6BD24825F0966 /* Build configuration list for PBXNativeTarget "ArcFlowTests" */;
+			buildPhases = (
+				9600519FB9C66027735B1AD1 /* Sources */,
+				BCF62AAAE8CBDEA2F4FBFF3D /* Frameworks */,
+				ECD63ACDF2F99799A524958B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1170AB6DEB71DBA4F6C4AF18 /* PBXTargetDependency */,
+			);
+			name = ArcFlowTests;
+			productName = ArcFlowTests;
+			productReference = B1FE1D8CD16B2B7A229176FA /* ArcFlowTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1781F676DEDF5767F3243DB0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					147982BEBBBCF1EA792C8730 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					6B1EE4929AA8EB86A8119F32 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = 147982BEBBBCF1EA792C8730;
+					};
+				};
+			};
+			buildConfigurationList = 9B7A4A2B574091F58331C211 /* Build configuration list for PBXProject "ArcFlow" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh-Hans;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				zh-Hans,
+				en,
+				Base,
+			);
+			mainGroup = 0A85897F1A32FE9B91C081CD;
+			productRefGroup = B88D7E26791946AEFDCC8BB7 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				147982BEBBBCF1EA792C8730 /* ArcFlow */,
+				6B1EE4929AA8EB86A8119F32 /* ArcFlowTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		214EAFDDECD4447341A419D4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CFE9D72014C7366EEAC212E6 /* Assets.xcassets in Resources */,
+				20C4ECAE6610DD0742DA9F20 /* katex in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ECD63ACDF2F99799A524958B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		8DAE9C34C85542F9903EEFA4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				698F60BCFBA8D26028E5D1D0 /* ArcFlowApp.swift in Sources */,
+				59BD180F271CA4CA856283FE /* AudioCaptureService.swift in Sources */,
+				A833FA07EEF7C7D73F59842B /* DeepgramStreamingClient.swift in Sources */,
+				4BAB3386C7594C7423336569 /* GlossaryMatcher.swift in Sources */,
+				30CB037ECD41D36397426CE0 /* KeytermBudgeter.swift in Sources */,
+				BC3D12BF47FBC439EB577ABB /* LectureExporter.swift in Sources */,
+				2DBA2E61FEDA339E6B760D4E /* TranslatorService.swift in Sources */,
+				A625FCFB6D52A3CBDC9BB14C /* UtteranceAssembler.swift in Sources */,
+				1E240C412E451A89F4845B7C /* ArcFlowDatabase.swift in Sources */,
+				F91057491F6D0B1AB144254B /* PreloadedEeEvGlossary.swift in Sources */,
+				1F52FBC95435F4033CC4BB35 /* SettingsStore.swift in Sources */,
+				59757EE2F10164F12837199A /* ArcFlowModels.swift in Sources */,
+				5C05D167560CCAF536FFFF0F /* ArcFlowTheme.swift in Sources */,
+				8D543511EC33A47F8F262922 /* EqualizerView.swift in Sources */,
+				1FA609D081FC931544CFC537 /* ArcFlowStore.swift in Sources */,
+				B52ADE3FD4939A080C128B06 /* GlossaryWorkspaceView.swift in Sources */,
+				0F87CBE71AFDB96985AC920F /* LiveClassroomView.swift in Sources */,
+				0F8B8B5AAC08A5DB4864B261 /* ModalsAndSheets.swift in Sources */,
+				0A350CE1A9BE530CB47D37DD /* RootWorkspaceView.swift in Sources */,
+				8294F1F737BAC0151FB91C9E /* SessionDetailView.swift in Sources */,
+				3D706F34891506ACA2E890AB /* SettingsSheetView.swift in Sources */,
+				8FC09AD7D844E900BA7FB880 /* SidebarDrawerView.swift in Sources */,
+				6B748275C7C7AEC7082AA147 /* SummarySheetView.swift in Sources */,
+				2B09F674018833C8617F52B1 /* UtteranceRowView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9600519FB9C66027735B1AD1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2385CDB450EF4E9814F7538E /* ArcFlowCoreTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1170AB6DEB71DBA4F6C4AF18 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 147982BEBBBCF1EA792C8730 /* ArcFlow */;
+			targetProxy = D5D498E045F3FDED6879FBEC /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1CB260ECA72772F3539ACAE9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		097570E30ADDA6899200AEB0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		E213296E4A8F25469794E10A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ArcFlow/App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shishifanyi.arcflow;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		0F7149B035A853BA9D17B987 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Manual;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ArcFlow/App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shishifanyi.arcflow;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		10CC06D68DFCC76B925169EE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shishifanyi.arcflow.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ArcFlow.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ArcFlow";
+			};
+			name = Debug;
+		};
+		5D54394AAE73AC6C56A5ED8C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shishifanyi.arcflow.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ArcFlow.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ArcFlow";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		9B7A4A2B574091F58331C211 /* Build configuration list for PBXProject "ArcFlow" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1CB260ECA72772F3539ACAE9 /* Debug */,
+				097570E30ADDA6899200AEB0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		94CF95064F0B2CB934AF2EA1 /* Build configuration list for PBXNativeTarget "ArcFlow" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E213296E4A8F25469794E10A /* Debug */,
+				0F7149B035A853BA9D17B987 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		65823A05CFC6BD24825F0966 /* Build configuration list for PBXNativeTarget "ArcFlowTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				10CC06D68DFCC76B925169EE /* Debug */,
+				5D54394AAE73AC6C56A5ED8C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 1781F676DEDF5767F3243DB0 /* Project object */;
+}
