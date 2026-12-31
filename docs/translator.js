@@ -117,8 +117,12 @@ export async function translateWithFreeShielded(englishText, matchedTerms) {
   const resp = await fetchWithTimeout(url, { method: "GET" }, 10000);
   if (!resp.ok) throw new Error(`免费翻译接口异常 (HTTP ${resp.status})`);
   const data = await resp.json();
-  const translated = data?.responseData?.translatedText || "";
-  if (!translated) throw new Error("免费翻译返回为空");
+  const status = Number(data?.responseStatus ?? 200);
+  const translated = String(data?.responseData?.translatedText || "").trim();
+  if (status !== 200 || !translated || /^(MYMEMORY WARNING|INVALID )/i.test(translated)) {
+    const detail = data?.responseDetails || translated || `status ${status}`;
+    throw new Error(`免费翻译限流或异常 (${String(detail).slice(0, 60)})`);
+  }
   return restoreTerms(translated, shielded);
 }
 

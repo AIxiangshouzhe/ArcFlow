@@ -37,12 +37,17 @@ export class BrowserAudioCapturer {
     this._wantWakeLock = true;
   }
 
-  clearRingBuffer() {
+  clearUnsentBuffer() {
     this.ringWritePos = 0;
     this.ringFilled = false;
   }
 
-  snapshotRecentAudio() {
+  bufferUnsentFrame(arrayBuffer) {
+    if (!arrayBuffer || arrayBuffer.byteLength === 0) return;
+    this._appendRing(new Uint8Array(arrayBuffer));
+  }
+
+  drainUnsentAudio() {
     const avail = this.ringFilled ? this.ringBuffer.length : this.ringWritePos;
     if (avail === 0) return new ArrayBuffer(0);
     const out = new Uint8Array(avail);
@@ -52,6 +57,8 @@ export class BrowserAudioCapturer {
     if (first < avail) {
       out.set(this.ringBuffer.subarray(0, avail - first), first);
     }
+    this.ringWritePos = 0;
+    this.ringFilled = false;
     return out.buffer;
   }
 
@@ -114,7 +121,7 @@ export class BrowserAudioCapturer {
     this.running = true;
     this.pendingSamples = [];
     this.softwareGain = 1.0;
-    this.clearRingBuffer();
+    this.clearUnsentBuffer();
 
     const inputRate = this.audioCtx.sampleRate;
     this.sourceNode = this.audioCtx.createMediaStreamSource(this.stream);
@@ -228,7 +235,6 @@ export class BrowserAudioCapturer {
     }
 
     const outRms = Math.min(1, Math.sqrt(outSumSq / n) * 3.2);
-    this._appendRing(new Uint8Array(pcm.buffer));
     this.onFrame(pcm.buffer, outRms);
   }
 

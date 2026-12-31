@@ -119,6 +119,7 @@ class ArcFlowStore {
           name: c.name,
           domain: c.domain,
           description: c.description,
+          isGeneral: Boolean(c.isGeneral),
           createdAt: Date.now(),
         })
       );
@@ -144,7 +145,9 @@ class ArcFlowStore {
   async getCourses() {
     const db = await this.init();
     const list = await txReq(db.transaction("courses", "readonly").objectStore("courses").getAll());
-    return list.sort((a, b) => a.id - b.id);
+    return list
+      .map((c) => ({ ...c, isGeneral: c.isGeneral ?? (c.name === "EE & EV 综合通用") }))
+      .sort((a, b) => a.id - b.id);
   }
 
   async addCourse({ name, domain, description }) {
@@ -154,6 +157,7 @@ class ArcFlowStore {
         name: name.trim(),
         domain: (domain || "EE & EV").trim(),
         description: (description || "").trim(),
+        isGeneral: false,
         createdAt: Date.now(),
       })
     );

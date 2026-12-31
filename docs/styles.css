@@ -63,6 +63,7 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+  touch-action: manipulation;
 }
 
 a { color: var(--primary); text-decoration: none; }
@@ -840,6 +841,11 @@ body.theme-light .input, body.theme-light .textarea {
 .mono-input {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
+}
+@media (max-width: 760px) {
+  .input, .textarea, .mono-input, .course-select {
+    font-size: 16px;
+  }
 }
 .textarea { min-height: 120px; resize: vertical; font-family: inherit; }
 .input-group { display: flex; gap: 6px; align-items: center; }

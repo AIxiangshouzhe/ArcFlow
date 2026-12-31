@@ -129,7 +129,7 @@ class SettingsRepository(private val context: Context) {
     ) {
         context.settingsDataStore.edit { prefs ->
             mode?.let { prefs[Keys.TRANSLATION_MODE] = it.name }
-            baseUrl?.let { prefs[Keys.LLM_BASE_URL] = it.trim().trimEnd('/') }
+            baseUrl?.let { prefs[Keys.LLM_BASE_URL] = it.trim() }
             apiKey?.let { prefs[Keys.LLM_API_KEY] = it.trim() }
             model?.let { prefs[Keys.LLM_MODEL] = it.trim() }
         }
@@ -143,7 +143,7 @@ class SettingsRepository(private val context: Context) {
     ) {
         context.settingsDataStore.edit { prefs ->
             enabled?.let { prefs[Keys.BACKUP_LLM_ENABLED] = it }
-            baseUrl?.let { prefs[Keys.BACKUP_LLM_BASE_URL] = it.trim().trimEnd('/') }
+            baseUrl?.let { prefs[Keys.BACKUP_LLM_BASE_URL] = it.trim() }
             apiKey?.let { prefs[Keys.BACKUP_LLM_API_KEY] = it.trim() }
             model?.let { prefs[Keys.BACKUP_LLM_MODEL] = it.trim() }
         }

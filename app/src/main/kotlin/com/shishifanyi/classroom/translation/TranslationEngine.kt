@@ -284,8 +284,6 @@ class FreeInlineTranslator {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private val json = Json { ignoreUnknownKeys = true }
-
     suspend fun translate(englishText: String, glossary: List<TermEntity>): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -301,14 +299,30 @@ class FreeInlineTranslator {
                     if (!resp.isSuccessful) {
                         error("免费翻译接口异常 (HTTP ${resp.code})")
                     }
-                    val root = json.parseToJsonElement(body).jsonObject
-                    val translated = root["responseData"]?.jsonObject?.get("translatedText")?.jsonPrimitive?.content
-                        .orEmpty()
-                    if (translated.isBlank()) error("免费翻译返回为空")
+                    val translated = extractValidMyMemoryTranslation(body)
                     GlossaryMatcher.restoreTerms(translated, shielded)
                 }
             }
         }
+
+    companion object {
+        private val sharedJson = Json { ignoreUnknownKeys = true }
+        private val SOFT_ERROR_PREFIX = Regex("^(MYMEMORY WARNING|INVALID )", RegexOption.IGNORE_CASE)
+
+        fun extractValidMyMemoryTranslation(rawJson: String): String {
+            val root = sharedJson.parseToJsonElement(rawJson).jsonObject
+            val status = root["responseStatus"]?.jsonPrimitive?.content?.toIntOrNull() ?: 200
+            val translated = root["responseData"]?.jsonObject?.get("translatedText")?.jsonPrimitive?.content
+                ?.trim()
+                .orEmpty()
+            if (status != 200 || translated.isBlank() || SOFT_ERROR_PREFIX.containsMatchIn(translated)) {
+                val detail = root["responseDetails"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                    ?: translated.ifBlank { "status $status" }
+                error("免费翻译限流或异常 (${detail.take(60)})")
+            }
+            return translated
+        }
+    }
 }
 
 class HybridTranslationCoordinator(

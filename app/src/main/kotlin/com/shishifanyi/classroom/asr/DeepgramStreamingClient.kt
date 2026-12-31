@@ -59,6 +59,8 @@ class DeepgramStreamingClient(
 
     private val shouldStayConnected = AtomicBoolean(false)
     private val hasConnectedOnce = AtomicBoolean(false)
+    private val isSocketOpen = AtomicBoolean(false)
+    private val sendLock = Any()
     private val lastAudioSentAtMs = AtomicLong(0L)
     private var reconnectAttempt = 0
     private var keepAliveJob: Job? = null
@@ -75,8 +77,12 @@ class DeepgramStreamingClient(
     }
 
     private fun openSocket(config: DeepgramConfig, isReconnect: Boolean) {
-        val old = webSocket
-        webSocket = null
+        val old: WebSocket?
+        synchronized(sendLock) {
+            isSocketOpen.set(false)
+            old = webSocket
+            webSocket = null
+        }
         runCatching { old?.cancel() }
 
         onStateChange(
@@ -91,20 +97,24 @@ class DeepgramStreamingClient(
             .build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== this@DeepgramStreamingClient.webSocket) return
                 val reconnecting = hasConnectedOnce.getAndSet(true)
                 reconnectAttempt = 0
-                lastAudioSentAtMs.set(System.currentTimeMillis())
-                onStateChange(AsrConnectionState.CONNECTED, null)
-                if (reconnecting) {
-                    val replay = onReconnectedReplayRequest()
-                    if (replay.isNotEmpty()) {
-                        sendAudioChunked(ws, replay)
+                synchronized(sendLock) {
+                    if (reconnecting) {
+                        val replay = onReconnectedReplayRequest()
+                        if (replay.isNotEmpty()) {
+                            sendAudioChunked(webSocket, replay)
+                        }
                     }
+                    isSocketOpen.set(true)
+                    lastAudioSentAtMs.set(System.currentTimeMillis())
                 }
+                onStateChange(AsrConnectionState.CONNECTED, null)
             }
 
-            override fun onMessage(ws: WebSocket, text: String) {
+            override fun onMessage(webSocket: WebSocket, text: String) {
                 val event = DeepgramMessageParser.parse(text)
                 if (event is DeepgramEvent.Error) {
                     onStateChange(AsrConnectionState.ERROR, event.message)
@@ -112,12 +122,13 @@ class DeepgramStreamingClient(
                 onEvent(event)
             }
 
-            override fun onClosing(ws: WebSocket, code: Int, reason: String) {
-                ws.close(code, reason)
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
             }
 
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                if (ws !== webSocket) return
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== this@DeepgramStreamingClient.webSocket) return
+                isSocketOpen.set(false)
                 if (shouldStayConnected.get()) {
                     scheduleReconnect("连接已断开 ($code)")
                 } else {
@@ -125,8 +136,9 @@ class DeepgramStreamingClient(
                 }
             }
 
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                if (ws !== webSocket) return
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== this@DeepgramStreamingClient.webSocket) return
+                isSocketOpen.set(false)
                 val httpCode = response?.code
                 val msg = when (httpCode) {
                     401, 403 -> "Deepgram API Key 无效或无权限 (HTTP $httpCode)"
@@ -169,6 +181,7 @@ class DeepgramStreamingClient(
         keepAliveJob = scope.launch {
             while (isActive && shouldStayConnected.get()) {
                 delay(4000L)
+                if (!isSocketOpen.get()) continue
                 val ws = webSocket ?: continue
                 if (System.currentTimeMillis() - lastAudioSentAtMs.get() >= 7500L) {
                     ws.send("""{"type":"KeepAlive"}""")
@@ -179,13 +192,16 @@ class DeepgramStreamingClient(
     }
 
     fun sendAudio(pcmBytes: ByteArray): Boolean {
-        val ws = webSocket ?: return false
         if (pcmBytes.isEmpty()) return false
-        val ok = ws.send(pcmBytes.toByteString(0, pcmBytes.size))
-        if (ok) {
-            lastAudioSentAtMs.set(System.currentTimeMillis())
+        synchronized(sendLock) {
+            val ws = webSocket
+            if (ws == null || !isSocketOpen.get()) return false
+            val ok = ws.send(pcmBytes.toByteString(0, pcmBytes.size))
+            if (ok) {
+                lastAudioSentAtMs.set(System.currentTimeMillis())
+            }
+            return ok
         }
-        return ok
     }
 
     private fun sendAudioChunked(ws: WebSocket, pcm: ByteArray) {
@@ -199,21 +215,54 @@ class DeepgramStreamingClient(
         lastAudioSentAtMs.set(System.currentTimeMillis())
     }
 
-    fun disconnectGracefully() {
+    suspend fun finalizeAndDisconnect(drainWaitMs: Long = 450L) {
         shouldStayConnected.set(false)
         keepAliveJob?.cancel()
         reconnectJob?.cancel()
         val ws = webSocket
-        webSocket = null
-        if (ws != null) {
+        if (ws != null && isSocketOpen.get()) {
             runCatching { ws.send("""{"type":"Finalize"}""") }
+            if (drainWaitMs > 0) {
+                delay(drainWaitMs)
+            }
+        }
+        synchronized(sendLock) {
+            isSocketOpen.set(false)
+            webSocket = null
+        }
+        if (ws != null) {
             runCatching { ws.send("""{"type":"CloseStream"}""") }
             runCatching { ws.close(1000, "Session ended") }
         }
         onStateChange(AsrConnectionState.IDLE, null)
     }
 
+    fun disconnectNow() {
+        shouldStayConnected.set(false)
+        keepAliveJob?.cancel()
+        reconnectJob?.cancel()
+        val ws: WebSocket?
+        synchronized(sendLock) {
+            isSocketOpen.set(false)
+            ws = webSocket
+            webSocket = null
+        }
+        if (ws != null) {
+            runCatching { ws.send("""{"type":"CloseStream"}""") }
+            runCatching { ws.close(1000, "Destroyed") }
+        }
+        onStateChange(AsrConnectionState.IDLE, null)
+    }
+
     companion object {
+        private val sharedJson = Json { ignoreUnknownKeys = true }
+        private val testHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .build()
+        }
+
         fun buildWebSocketUrl(config: DeepgramConfig): String {
             val builder = "https://api.deepgram.com/v1/listen".toHttpUrl().newBuilder()
                 .addQueryParameter("model", config.model)
@@ -239,10 +288,6 @@ class DeepgramStreamingClient(
             if (trimmed.isEmpty()) {
                 return@withContext Result.failure(IllegalArgumentException("请先填写 Deepgram API Key"))
             }
-            val testClient = OkHttpClient.Builder()
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
-                .build()
             val req = Request.Builder()
                 .url("https://api.deepgram.com/v1/projects")
                 .header("Authorization", "Token $trimmed")
@@ -250,7 +295,7 @@ class DeepgramStreamingClient(
                 .build()
 
             runCatching {
-                testClient.newCall(req).execute().use { resp ->
+                testHttpClient.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         val msg = when (resp.code) {
@@ -259,7 +304,7 @@ class DeepgramStreamingClient(
                         }
                         error(msg)
                     }
-                    val root = Json { ignoreUnknownKeys = true }.parseToJsonElement(body).jsonObject
+                    val root = sharedJson.parseToJsonElement(body).jsonObject
                     val projects = root["projects"]?.jsonArray
                     val firstProjectName = projects?.firstOrNull()?.jsonObject?.get("name")?.jsonPrimitive?.content
                     if (!firstProjectName.isNullOrBlank()) {

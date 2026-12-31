@@ -1,5 +1,6 @@
 package com.shishifanyi.classroom.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -11,6 +12,7 @@ data class CourseEntity(
     val name: String,
     val domain: String,
     val description: String = "",
+    @ColumnInfo(defaultValue = "0") val isGeneral: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
 

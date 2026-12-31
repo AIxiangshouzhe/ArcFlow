@@ -129,8 +129,8 @@ object GlossaryMatcher {
         val restoredIds = mutableSetOf<Int>()
         var result = PLACEHOLDER_REGEX.replace(translated) { m ->
             val id = m.groupValues[1].toIntOrNull()
-            val value = id?.let { shielded.replacements[it] }
-            if (value != null && id != null) {
+            val value = if (id != null) shielded.replacements[id] else null
+            if (id != null && value != null) {
                 restoredIds.add(id)
                 value
             } else {

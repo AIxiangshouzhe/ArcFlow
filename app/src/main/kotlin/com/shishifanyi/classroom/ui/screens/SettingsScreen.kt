@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,18 +64,29 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val backupTesting by viewModel.backupLlmTesting.collectAsStateWithLifecycle()
     val backupTestResult by viewModel.backupLlmTestResult.collectAsStateWithLifecycle()
 
-    var dgKey by remember(settings.deepgramApiKey) { mutableStateOf(settings.deepgramApiKey) }
+    var dgKey by remember { mutableStateOf(settings.deepgramApiKey) }
     var dgKeyVisible by remember { mutableStateOf(false) }
 
-    var llmBaseUrl by remember(settings.llmBaseUrl) { mutableStateOf(settings.llmBaseUrl) }
-    var llmApiKey by remember(settings.llmApiKey) { mutableStateOf(settings.llmApiKey) }
-    var llmModel by remember(settings.llmModel) { mutableStateOf(settings.llmModel) }
+    var llmBaseUrl by remember { mutableStateOf(settings.llmBaseUrl) }
+    var llmApiKey by remember { mutableStateOf(settings.llmApiKey) }
+    var llmModel by remember { mutableStateOf(settings.llmModel) }
     var llmKeyVisible by remember { mutableStateOf(false) }
 
-    var bkBaseUrl by remember(settings.backupLlmBaseUrl) { mutableStateOf(settings.backupLlmBaseUrl) }
-    var bkApiKey by remember(settings.backupLlmApiKey) { mutableStateOf(settings.backupLlmApiKey) }
-    var bkModel by remember(settings.backupLlmModel) { mutableStateOf(settings.backupLlmModel) }
+    var bkBaseUrl by remember { mutableStateOf(settings.backupLlmBaseUrl) }
+    var bkApiKey by remember { mutableStateOf(settings.backupLlmApiKey) }
+    var bkModel by remember { mutableStateOf(settings.backupLlmModel) }
     var bkKeyVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val loaded = viewModel.loadCurrentSettings()
+        dgKey = loaded.deepgramApiKey
+        llmBaseUrl = loaded.llmBaseUrl
+        llmApiKey = loaded.llmApiKey
+        llmModel = loaded.llmModel
+        bkBaseUrl = loaded.backupLlmBaseUrl
+        bkApiKey = loaded.backupLlmApiKey
+        bkModel = loaded.backupLlmModel
+    }
 
     Column(
         modifier = Modifier

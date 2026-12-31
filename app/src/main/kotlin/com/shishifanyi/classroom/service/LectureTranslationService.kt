@@ -31,16 +31,22 @@ import com.shishifanyi.classroom.data.prefs.AppSettings
 import com.shishifanyi.classroom.export.LectureExporter
 import com.shishifanyi.classroom.translation.BilingualTurn
 import com.shishifanyi.classroom.translation.GlossaryMatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 class LectureTranslationService : LifecycleService() {
 
@@ -52,7 +58,17 @@ class LectureTranslationService : LifecycleService() {
     private var captureJob: Job? = null
     private var timerJob: Job? = null
     private var settingsJob: Job? = null
+    private var segmentsJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+
+    private val inFlightTranslations = ConcurrentHashMap.newKeySet<Job>()
+    private val isStopping = AtomicBoolean(false)
+
+    @Volatile
+    private var socketBaseOffsetMs: Long = 0L
+
+    @Volatile
+    private var lastUtteranceOffsetMs: Long = 0L
 
     private var currentSessionId: Long? = null
     private var currentCourseName: String = ""
@@ -117,7 +133,7 @@ class LectureTranslationService : LifecycleService() {
             currentCourseName = course?.name ?: "EE & EV 课堂"
 
             val courseTerms = app.database.termDao().getByCourse(resolvedCourseId)
-            val generalCourse = allCourses.firstOrNull()
+            val generalCourse = allCourses.firstOrNull { it.isGeneral }
             val generalTerms = if (generalCourse != null && generalCourse.id != resolvedCourseId) {
                 app.database.termDao().getByCourse(generalCourse.id)
             } else emptyList()
@@ -129,9 +145,13 @@ class LectureTranslationService : LifecycleService() {
             sessionStartMs = System.currentTimeMillis()
             elapsedSeconds = 0L
             seqCounter = 0
+            socketBaseOffsetMs = 0L
+            lastUtteranceOffsetMs = 0L
+            isStopping.set(false)
+            inFlightTranslations.clear()
             recentTurns.clear()
             assembler.reset()
-            capturer.clearRingBuffer()
+            capturer.clearUnsentBuffer()
             capturer.isPaused = false
             capturer.agcEnabled = settings.agcEnabled
 
@@ -174,7 +194,8 @@ class LectureTranslationService : LifecycleService() {
             }
 
             // Observe DB segments so UI always reflects persisted source of truth
-            launch {
+            segmentsJob?.cancel()
+            segmentsJob = lifecycleScope.launch {
                 app.database.transcriptSegmentDao().observeBySession(sessionId).collect { list ->
                     SessionController.update { it.copy(segments = list) }
                 }
@@ -197,7 +218,15 @@ class LectureTranslationService : LifecycleService() {
                         capturer.isPaused
                     )
                 },
-                onReconnectedReplayRequest = { capturer.snapshotRecentAudio() }
+                onReconnectedReplayRequest = {
+                    val unsent = capturer.drainUnsentAudio()
+                    val replayDurationMs = (unsent.size / 32L).coerceAtLeast(0L)
+                    socketBaseOffsetMs = maxOf(
+                        lastUtteranceOffsetMs,
+                        (elapsedSeconds * 1000L - replayDurationMs).coerceAtLeast(0L)
+                    )
+                    unsent
+                }
             ).also {
                 it.connect(
                     DeepgramConfig(
@@ -222,7 +251,10 @@ class LectureTranslationService : LifecycleService() {
                 onFrame = { pcm, rms ->
                     SessionController.update { it.copy(audioLevel = rms) }
                     if (pcm.isNotEmpty() && !capturer.isPaused) {
-                        deepgramClient?.sendAudio(pcm)
+                        val sent = deepgramClient?.sendAudio(pcm) == true
+                        if (!sent) {
+                            capturer.bufferUnsentFrame(pcm)
+                        }
                     }
                 },
                 onError = { err ->
@@ -265,12 +297,23 @@ class LectureTranslationService : LifecycleService() {
         }
     }
 
+    private fun computeMonotonicOffsetMs(eventSec: Double, advanceFloor: Boolean): Long {
+        val rawMs = if (eventSec.isFinite() && eventSec >= 0.0) {
+            socketBaseOffsetMs + (eventSec * 1000.0).toLong()
+        } else {
+            (elapsedSeconds * 1000L).coerceAtLeast(0L)
+        }
+        val monotonic = maxOf(lastUtteranceOffsetMs, rawMs)
+        if (advanceFloor) {
+            lastUtteranceOffsetMs = monotonic
+        }
+        return monotonic
+    }
+
     private fun handleDeepgramEvent(event: DeepgramEvent) {
         when (event) {
             is DeepgramEvent.TranscriptResult -> {
-                val offsetMs = (event.startSec * 1000.0).toLong()
-                    .takeIf { it >= 0 }
-                    ?: (System.currentTimeMillis() - sessionStartMs).coerceAtLeast(0L)
+                val offsetMs = computeMonotonicOffsetMs(event.startSec, advanceFloor = event.isFinal)
                 val out = assembler.onTranscript(
                     transcript = event.transcript,
                     isFinal = event.isFinal,
@@ -281,9 +324,7 @@ class LectureTranslationService : LifecycleService() {
                 out.finalizedUtterance?.let { persistAndTranslate(it) }
             }
             is DeepgramEvent.UtteranceEnd -> {
-                val fallbackMs = (event.lastWordEndSec * 1000.0).toLong()
-                    .takeIf { it >= 0 }
-                    ?: (System.currentTimeMillis() - sessionStartMs).coerceAtLeast(0L)
+                val fallbackMs = computeMonotonicOffsetMs(event.lastWordEndSec, advanceFloor = true)
                 val out = assembler.onUtteranceEnd(fallbackMs)
                 SessionController.update { it.copy(interimText = out.interimDisplayText) }
                 out.finalizedUtterance?.let { persistAndTranslate(it) }
@@ -299,8 +340,11 @@ class LectureTranslationService : LifecycleService() {
 
     private fun persistAndTranslate(utterance: FinalUtterance) {
         val sessionId = currentSessionId ?: return
-        lifecycleScope.launch {
-            val matchResult = GlossaryMatcher.match(utterance.text, currentGlossary)
+        val courseName = currentCourseName
+        val glossary = currentGlossary
+        val settingsSnapshot = currentSettings
+        val job = app.applicationScope.launch {
+            val matchResult = GlossaryMatcher.match(utterance.text, glossary)
             val matchedJson = GlossaryMatcher.encodeMatchedTerms(matchResult.matchedTerms)
 
             val segId = dbMutex.withLock {
@@ -328,10 +372,10 @@ class LectureTranslationService : LifecycleService() {
             val contextSnapshot = turnsMutex.withLock { recentTurns.toList() }
             val outcome = app.translationCoordinator.translateSegment(
                 englishText = utterance.text,
-                courseName = currentCourseName,
+                courseName = courseName,
                 matchedTerms = matchResult.matchedTerms,
                 recentContext = contextSnapshot,
-                settings = currentSettings
+                settings = settingsSnapshot
             )
 
             app.database.transcriptSegmentDao().updateTranslation(
@@ -348,6 +392,8 @@ class LectureTranslationService : LifecycleService() {
                 }
             }
         }
+        inFlightTranslations.add(job)
+        job.invokeOnCompletion { inFlightTranslations.remove(job) }
     }
 
     private fun togglePause(pause: Boolean) {
@@ -374,39 +420,57 @@ class LectureTranslationService : LifecycleService() {
     }
 
     private fun stopLectureSession() {
+        if (!isStopping.compareAndSet(false, true)) return
         val sid = currentSessionId
-        lifecycleScope.launch {
-            assembler.flushAll((System.currentTimeMillis() - sessionStartMs).coerceAtLeast(0L))
-                ?.let { persistAndTranslate(it) }
+        val client = deepgramClient
+        deepgramClient = null
+        captureJob?.cancel()
+        timerJob?.cancel()
 
-            captureJob?.cancel()
-            timerJob?.cancel()
-            settingsJob?.cancel()
-            deepgramClient?.disconnectGracefully()
-            deepgramClient = null
+        app.applicationScope.launch {
+            try {
+                client?.finalizeAndDisconnect(450L)
+                val fallbackMs = maxOf(lastUtteranceOffsetMs, elapsedSeconds * 1000L)
+                assembler.flushAll(fallbackMs)?.let { persistAndTranslate(it) }
 
-            if (sid != null) {
-                app.database.lectureSessionDao().updateProgress(
-                    id = sid,
-                    endedAt = System.currentTimeMillis(),
-                    durationSec = elapsedSeconds,
-                    segmentCount = seqCounter
-                )
+                withTimeoutOrNull(14_000L) {
+                    inFlightTranslations.toList().joinAll()
+                }
+
+                val finalCount = if (sid != null) {
+                    val count = app.database.transcriptSegmentDao().countBySession(sid)
+                    app.database.lectureSessionDao().updateProgress(
+                        id = sid,
+                        endedAt = System.currentTimeMillis(),
+                        durationSec = elapsedSeconds,
+                        segmentCount = count
+                    )
+                    count
+                } else {
+                    seqCounter
+                }
+
+                settingsJob?.cancel()
+                segmentsJob?.cancel()
+                SessionController.update {
+                    it.copy(
+                        isRunning = false,
+                        isPaused = false,
+                        audioLevel = 0f,
+                        interimText = "",
+                        asrState = AsrConnectionState.IDLE,
+                        statusMessage = "课程已保存（共 $finalCount 句）"
+                    )
+                }
+                currentSessionId = null
+            } finally {
+                isStopping.set(false)
+                withContext(Dispatchers.Main) {
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
-            SessionController.update {
-                it.copy(
-                    isRunning = false,
-                    isPaused = false,
-                    audioLevel = 0f,
-                    interimText = "",
-                    asrState = AsrConnectionState.IDLE,
-                    statusMessage = "课程已保存（共 $seqCounter 句）"
-                )
-            }
-            currentSessionId = null
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
         }
     }
 
@@ -496,7 +560,8 @@ class LectureTranslationService : LifecycleService() {
         captureJob?.cancel()
         timerJob?.cancel()
         settingsJob?.cancel()
-        deepgramClient?.disconnectGracefully()
+        segmentsJob?.cancel()
+        deepgramClient?.disconnectNow()
         releaseWakeLock()
         super.onDestroy()
     }

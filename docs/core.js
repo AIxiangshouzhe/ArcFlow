@@ -328,6 +328,29 @@ export class DeepgramClient {
     this.lastAudioSentAt = Date.now();
   }
 
+  async finalizeAndDisconnect(drainWaitMs = 420) {
+    this.shouldStayConnected = false;
+    clearInterval(this.keepAliveTimer);
+    clearTimeout(this.reconnectTimer);
+    const ws = this.ws;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: "Finalize" })); } catch {}
+      if (drainWaitMs > 0) {
+        await new Promise((r) => setTimeout(r, drainWaitMs));
+      }
+    }
+    this.ws = null;
+    if (ws) {
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "CloseStream" }));
+        }
+        ws.close(1000, "Session ended");
+      } catch {}
+    }
+    this.onStateChange("idle", "未连接");
+  }
+
   disconnect() {
     this.shouldStayConnected = false;
     clearInterval(this.keepAliveTimer);

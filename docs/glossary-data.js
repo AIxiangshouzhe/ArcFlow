@@ -6,6 +6,7 @@ export const PRELOADED_COURSES = [
     name: "EE & EV 综合通用",
     domain: "Electrical Engineering & EV",
     description: "电路基础、电磁、信号控制与电动汽车跨课程核心术语",
+    isGeneral: true,
     terms: [
       ["Kirchhoff's voltage law", "基尔霍夫电压定律", true, true, "KVL，回路电压代数和为零"],
       ["Kirchhoff's current law", "基尔霍夫电流定律", true, true, "KCL，节点电流代数和为零"],

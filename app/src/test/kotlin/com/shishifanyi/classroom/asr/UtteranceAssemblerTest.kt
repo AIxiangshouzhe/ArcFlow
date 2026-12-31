@@ -1,7 +1,6 @@
 package com.shishifanyi.classroom.asr
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -20,9 +19,9 @@ class UtteranceAssemblerTest {
         val assembler = UtteranceAssembler()
         assembler.onTranscript("In a permanent magnet motor", isFinal = true, speechFinal = false, eventStartOffsetMs = 2000)
         val out = assembler.onTranscript("flux weakening increases top speed.", isFinal = true, speechFinal = true, eventStartOffsetMs = 3500)
-        assertNotNull(out.finalizedUtterance)
-        assertEquals("In a permanent magnet motor flux weakening increases top speed.", out.finalizedUtterance!!.text)
-        assertEquals(2000L, out.finalizedUtterance!!.startOffsetMs)
+        val utt = requireNotNull(out.finalizedUtterance)
+        assertEquals("In a permanent magnet motor flux weakening increases top speed.", utt.text)
+        assertEquals(2000L, utt.startOffsetMs)
         assertEquals("", out.interimDisplayText)
     }
 
@@ -31,9 +30,9 @@ class UtteranceAssemblerTest {
         val assembler = UtteranceAssembler()
         assembler.onTranscript("Check the phase margin", isFinal = true, speechFinal = false, eventStartOffsetMs = 5000)
         val out = assembler.onUtteranceEnd(6500)
-        assertNotNull(out.finalizedUtterance)
-        assertEquals("Check the phase margin", out.finalizedUtterance!!.text)
-        assertEquals(5000L, out.finalizedUtterance!!.startOffsetMs)
+        val utt = requireNotNull(out.finalizedUtterance)
+        assertEquals("Check the phase margin", utt.text)
+        assertEquals(5000L, utt.startOffsetMs)
     }
 
     @Test
@@ -41,7 +40,7 @@ class UtteranceAssemblerTest {
         val assembler = UtteranceAssembler(minWordsForPunctuationFlush = 10, maxAccumulatedWords = 12)
         val longText = "one two three four five six seven eight nine ten eleven twelve thirteen"
         val out = assembler.onTranscript(longText, isFinal = true, speechFinal = false, eventStartOffsetMs = 100)
-        assertNotNull(out.finalizedUtterance)
-        assertEquals(longText, out.finalizedUtterance!!.text)
+        val utt = requireNotNull(out.finalizedUtterance)
+        assertEquals(longText, utt.text)
     }
 }

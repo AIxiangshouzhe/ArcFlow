@@ -14,18 +14,72 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
+ * Thread-safe ring buffer holding only unsent PCM frames captured while the
+ * WebSocket is disconnected or unable to send.
+ */
+class UnsentAudioRingBuffer(private val capacityBytes: Int) {
+    private val buffer = ByteArray(capacityBytes)
+    private var writePos = 0
+    private var filled = false
+    private val lock = Any()
+
+    fun append(data: ByteArray, length: Int = data.size) {
+        if (length <= 0 || capacityBytes <= 0) return
+        synchronized(lock) {
+            var offset = 0
+            var remaining = length
+            while (remaining > 0) {
+                val space = buffer.size - writePos
+                val toCopy = minOf(space, remaining)
+                System.arraycopy(data, offset, buffer, writePos, toCopy)
+                writePos += toCopy
+                if (writePos >= buffer.size) {
+                    writePos = 0
+                    filled = true
+                }
+                offset += toCopy
+                remaining -= toCopy
+            }
+        }
+    }
+
+    fun drain(): ByteArray {
+        synchronized(lock) {
+            val available = if (filled) buffer.size else writePos
+            if (available == 0) return ByteArray(0)
+            val result = ByteArray(available)
+            val start = if (filled) writePos else 0
+            val firstPart = minOf(available, buffer.size - start)
+            System.arraycopy(buffer, start, result, 0, firstPart)
+            if (firstPart < available) {
+                System.arraycopy(buffer, 0, result, firstPart, available - firstPart)
+            }
+            writePos = 0
+            filled = false
+            return result
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            writePos = 0
+            filled = false
+        }
+    }
+
+    fun sizeBytes(): Int = synchronized(lock) { if (filled) buffer.size else writePos }
+}
+
+/**
  * Captures 16kHz mono 16-bit PCM frames (100ms = 3200 bytes) with optional
  * hardware + software AGC for far-field classroom audio, plus a ~10s ring buffer
- * for WebSocket reconnect replay.
+ * for unsent audio replay across WebSocket reconnects.
  */
 class ClassroomAudioCapturer(
     private val sampleRateHz: Int = SAMPLE_RATE_HZ,
     private val frameBytes: Int = FRAME_BYTES_100MS
 ) {
-    private val ringBuffer = ByteArray(RING_BUFFER_BYTES)
-    private var ringWritePos = 0
-    private var ringFilled = false
-    private val ringLock = Any()
+    private val unsentBuffer = UnsentAudioRingBuffer(RING_BUFFER_BYTES)
 
     @Volatile
     private var softwareGain = 1.0
@@ -36,52 +90,14 @@ class ClassroomAudioCapturer(
     @Volatile
     var isPaused: Boolean = false
 
-    fun clearRingBuffer() {
-        synchronized(ringLock) {
-            ringWritePos = 0
-            ringFilled = false
-        }
+    fun clearUnsentBuffer() = unsentBuffer.clear()
+
+    fun bufferUnsentFrame(pcm: ByteArray) {
+        if (pcm.isNotEmpty()) unsentBuffer.append(pcm, pcm.size)
     }
 
-    /** Returns up to the last [maxBytes] of captured PCM audio in chronological order. */
-    fun snapshotRecentAudio(maxBytes: Int = RING_BUFFER_BYTES): ByteArray {
-        synchronized(ringLock) {
-            val available = if (ringFilled) ringBuffer.size else ringWritePos
-            val count = minOf(available, maxBytes)
-            if (count == 0) return ByteArray(0)
-            val result = ByteArray(count)
-            val start = if (ringFilled) {
-                (ringWritePos - count + ringBuffer.size) % ringBuffer.size
-            } else {
-                ringWritePos - count
-            }
-            val firstPart = minOf(count, ringBuffer.size - start)
-            System.arraycopy(ringBuffer, start, result, 0, firstPart)
-            if (firstPart < count) {
-                System.arraycopy(ringBuffer, 0, result, firstPart, count - firstPart)
-            }
-            return result
-        }
-    }
-
-    private fun appendToRingBuffer(data: ByteArray, length: Int) {
-        synchronized(ringLock) {
-            var offset = 0
-            var remaining = length
-            while (remaining > 0) {
-                val space = ringBuffer.size - ringWritePos
-                val toCopy = minOf(space, remaining)
-                System.arraycopy(data, offset, ringBuffer, ringWritePos, toCopy)
-                ringWritePos += toCopy
-                if (ringWritePos >= ringBuffer.size) {
-                    ringWritePos = 0
-                    ringFilled = true
-                }
-                offset += toCopy
-                remaining -= toCopy
-            }
-        }
-    }
+    /** Returns buffered unsent PCM audio in chronological order and clears the buffer. */
+    fun drainUnsentAudio(): ByteArray = unsentBuffer.drain()
 
     @SuppressLint("MissingPermission")
     suspend fun captureLoop(
@@ -143,7 +159,6 @@ class ClassroomAudioCapturer(
 
                 val outFrame = readBuffer.copyOf(filled)
                 val rms = processPcmInPlace(outFrame, agcEnabled)
-                appendToRingBuffer(outFrame, outFrame.size)
                 onFrame(outFrame, rms)
             }
         } catch (t: Throwable) {
