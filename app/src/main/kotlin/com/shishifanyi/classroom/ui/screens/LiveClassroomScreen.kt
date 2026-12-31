@@ -462,6 +462,7 @@ fun LiveClassroomScreen(
                     if (!live.isRunning) {
                         Button(
                             onClick = { requestStart() },
+                            enabled = !live.isStarting,
                             modifier = Modifier.weight(1f).height(50.dp),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -471,11 +472,16 @@ fun LiveClassroomScreen(
                         ) {
                             Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("开始上课翻译", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (live.isStarting) "启动中…" else "开始上课翻译",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     } else {
                         FilledTonalButton(
                             onClick = { if (live.isPaused) viewModel.resumeLecture() else viewModel.pauseLecture() },
+                            enabled = !live.isStopping,
                             modifier = Modifier.weight(1f).height(48.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -489,6 +495,7 @@ fun LiveClassroomScreen(
                         }
                         FilledTonalButton(
                             onClick = { viewModel.starLatest() },
+                            enabled = !live.isStopping,
                             modifier = Modifier.size(48.dp),
                             contentPadding = PaddingValues(0.dp),
                             shape = RoundedCornerShape(12.dp)
@@ -497,6 +504,7 @@ fun LiveClassroomScreen(
                         }
                         FilledTonalButton(
                             onClick = { viewModel.stopLecture() },
+                            enabled = !live.isStopping,
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = CinemaError.copy(alpha = 0.16f),
                                 contentColor = CinemaError
@@ -507,7 +515,7 @@ fun LiveClassroomScreen(
                         ) {
                             Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("结束保存")
+                            Text(if (live.isStopping) "保存中…" else "结束保存")
                         }
                     }
                 }

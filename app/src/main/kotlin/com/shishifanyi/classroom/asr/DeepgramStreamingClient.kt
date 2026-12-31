@@ -42,15 +42,8 @@ class DeepgramStreamingClient(
     private val scope: CoroutineScope,
     private val onEvent: (DeepgramEvent) -> Unit,
     private val onStateChange: (AsrConnectionState, String?) -> Unit,
-    private val onReconnectedReplayRequest: () -> ByteArray = { ByteArray(0) }
+    private val onSocketOpenedReplayRequest: (isReconnect: Boolean) -> ByteArray = { ByteArray(0) }
 ) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
-        .build()
-
     @Volatile
     private var webSocket: WebSocket? = null
 
@@ -96,17 +89,15 @@ class DeepgramStreamingClient(
             .header("Authorization", "Token ${config.apiKey.trim()}")
             .build()
 
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        webSocket = wsHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (webSocket !== this@DeepgramStreamingClient.webSocket) return
-                val reconnecting = hasConnectedOnce.getAndSet(true)
+                val isReconnect = hasConnectedOnce.getAndSet(true)
                 reconnectAttempt = 0
                 synchronized(sendLock) {
-                    if (reconnecting) {
-                        val replay = onReconnectedReplayRequest()
-                        if (replay.isNotEmpty()) {
-                            sendAudioChunked(webSocket, replay)
-                        }
+                    val replay = onSocketOpenedReplayRequest(isReconnect)
+                    if (replay.isNotEmpty()) {
+                        sendAudioChunked(webSocket, replay)
                     }
                     isSocketOpen.set(true)
                     lastAudioSentAtMs.set(System.currentTimeMillis())
@@ -115,6 +106,7 @@ class DeepgramStreamingClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== this@DeepgramStreamingClient.webSocket) return
                 val event = DeepgramMessageParser.parse(text)
                 if (event is DeepgramEvent.Error) {
                     onStateChange(AsrConnectionState.ERROR, event.message)
@@ -209,7 +201,7 @@ class DeepgramStreamingClient(
         val chunkSize = 6400
         while (offset < pcm.size) {
             val end = minOf(offset + chunkSize, pcm.size)
-            ws.send(pcm.toByteString(offset, end - offset))
+            if (!ws.send(pcm.toByteString(offset, end - offset))) break
             offset = end
         }
         lastAudioSentAtMs.set(System.currentTimeMillis())
@@ -256,6 +248,14 @@ class DeepgramStreamingClient(
 
     companion object {
         private val sharedJson = Json { ignoreUnknownKeys = true }
+        private val wsHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .pingInterval(20, TimeUnit.SECONDS)
+                .build()
+        }
         private val testHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(12, TimeUnit.SECONDS)

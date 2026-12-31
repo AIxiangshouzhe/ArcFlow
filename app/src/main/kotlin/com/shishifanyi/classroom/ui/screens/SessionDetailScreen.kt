@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import com.shishifanyi.classroom.translation.GlossaryMatcher
 import com.shishifanyi.classroom.translation.MatchedTermRef
 import com.shishifanyi.classroom.ui.MainViewModel
 import com.shishifanyi.classroom.ui.theme.CinemaSecondary
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +73,7 @@ fun SessionDetailScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val session by viewModel.observeSession(sessionId).collectAsStateWithLifecycle(initialValue = null)
     val segments by viewModel.observeSessionSegments(sessionId).collectAsStateWithLifecycle(initialValue = emptyList())
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -131,7 +134,12 @@ fun SessionDetailScreen(
                                     onClick = {
                                         showExportMenu = false
                                         session?.let { s ->
-                                            LectureExporter.shareExport(context, s, segments, fmt)
+                                            scope.launch {
+                                                LectureExporter.shareExportAsync(context, s, segments, fmt)
+                                                    .onFailure { err ->
+                                                        viewModel.emitToast("导出失败：${err.message}")
+                                                    }
+                                            }
                                         }
                                     }
                                 )

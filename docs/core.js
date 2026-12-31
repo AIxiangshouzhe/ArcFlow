@@ -199,6 +199,7 @@ export class DeepgramClient {
     this.config = null;
     this.shouldStayConnected = false;
     this.hasConnectedOnce = false;
+    this.consecutiveInitialFailures = 0;
     this.reconnectAttempt = 0;
     this.reconnectTimer = null;
     this.keepAliveTimer = null;
@@ -209,6 +210,7 @@ export class DeepgramClient {
     this.config = config;
     this.shouldStayConnected = true;
     this.hasConnectedOnce = false;
+    this.consecutiveInitialFailures = 0;
     this.reconnectAttempt = 0;
     clearTimeout(this.reconnectTimer);
     this._openSocket(false);
@@ -238,14 +240,13 @@ export class DeepgramClient {
       if (socket !== this.ws) return;
       const reconnecting = this.hasConnectedOnce;
       this.hasConnectedOnce = true;
+      this.consecutiveInitialFailures = 0;
       this.reconnectAttempt = 0;
       this.lastAudioSentAt = Date.now();
       this.onStateChange("connected", "Deepgram 在线");
-      if (reconnecting) {
-        const replay = this.onReconnectReplay();
-        if (replay && replay.byteLength > 0) {
-          this._sendChunked(socket, replay);
-        }
+      const replay = this.onReconnectReplay(reconnecting);
+      if (replay && replay.byteLength > 0) {
+        this._sendChunked(socket, replay);
       }
     };
 
@@ -269,6 +270,17 @@ export class DeepgramClient {
           this.shouldStayConnected = false;
           this.onStateChange("error", "Deepgram API Key 无效或无权限");
           return;
+        }
+        if (!this.hasConnectedOnce) {
+          this.consecutiveInitialFailures++;
+          if (this.consecutiveInitialFailures >= 3) {
+            this.shouldStayConnected = false;
+            this.onStateChange(
+              "error",
+              `连续 3 次连接握手失败 (code ${ev.code})，请检查 Deepgram API Key 或网络`
+            );
+            return;
+          }
         }
         this._scheduleReconnect(`连接断开 (${ev.code})`);
       } else {

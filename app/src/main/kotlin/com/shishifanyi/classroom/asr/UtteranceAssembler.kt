@@ -21,6 +21,7 @@ class UtteranceAssembler(
     private val finalizedParts = mutableListOf<String>()
     private var currentStartOffsetMs: Long? = null
 
+    @Synchronized
     fun onTranscript(
         transcript: String,
         isFinal: Boolean,
@@ -63,6 +64,7 @@ class UtteranceAssembler(
         }
     }
 
+    @Synchronized
     fun onUtteranceEnd(fallbackOffsetMs: Long): AssemblerOutput {
         val combined = joinParts(finalizedParts, "")
         if (combined.isEmpty()) {
@@ -76,6 +78,7 @@ class UtteranceAssembler(
         return AssemblerOutput(interimDisplayText = "", finalizedUtterance = utterance)
     }
 
+    @Synchronized
     fun flushAll(fallbackOffsetMs: Long): FinalUtterance? {
         val combined = joinParts(finalizedParts, "")
         if (combined.isEmpty()) return null
@@ -87,6 +90,7 @@ class UtteranceAssembler(
         return utterance
     }
 
+    @Synchronized
     fun reset() {
         finalizedParts.clear()
         currentStartOffsetMs = null

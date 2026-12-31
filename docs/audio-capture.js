@@ -23,6 +23,9 @@ export class BrowserAudioCapturer {
     this.workletUrl = null;
 
     this.pendingSamples = [];
+    this.resamplePos = 0;
+    this.prevSample = 0;
+    this.hasPrevSample = false;
     this.ringBuffer = new Uint8Array(RING_BUFFER_BYTES);
     this.ringWritePos = 0;
     this.ringFilled = false;
@@ -120,6 +123,9 @@ export class BrowserAudioCapturer {
 
     this.running = true;
     this.pendingSamples = [];
+    this.resamplePos = 0;
+    this.prevSample = 0;
+    this.hasPrevSample = false;
     this.softwareGain = 1.0;
     this.clearUnsentBuffer();
 
@@ -178,29 +184,32 @@ export class BrowserAudioCapturer {
   _handleFloatSamples(floatSamples, inputRate) {
     if (!this.running) return;
     if (this.isPaused) {
+      this.resamplePos = 0;
+      this.hasPrevSample = false;
       this.onFrame(null, 0);
       return;
     }
 
-    // Linear resampling from native rate (e.g. 48kHz / 44.1kHz) to 16kHz
-    let resampled;
+    const n = floatSamples.length;
+    if (n === 0) return;
+
+    // Continuous fractional-phase linear resampling across callbacks (no per-chunk sample drop)
     if (inputRate === TARGET_SAMPLE_RATE) {
-      resampled = floatSamples;
+      for (let i = 0; i < n; i++) this.pendingSamples.push(floatSamples[i]);
     } else {
       const ratio = inputRate / TARGET_SAMPLE_RATE;
-      const outLen = Math.floor(floatSamples.length / ratio);
-      resampled = new Float32Array(outLen);
-      for (let i = 0; i < outLen; i++) {
-        const srcIdx = i * ratio;
-        const i0 = Math.floor(srcIdx);
-        const i1 = Math.min(i0 + 1, floatSamples.length - 1);
-        const frac = srcIdx - i0;
-        resampled[i] = floatSamples[i0] + (floatSamples[i1] - floatSamples[i0]) * frac;
+      let pos = this.hasPrevSample ? this.resamplePos : 0;
+      while (pos < n - 1) {
+        const i0 = Math.floor(pos);
+        const frac = pos - i0;
+        const s0 = i0 < 0 ? this.prevSample : floatSamples[i0];
+        const s1 = floatSamples[i0 + 1];
+        this.pendingSamples.push(s0 + (s1 - s0) * frac);
+        pos += ratio;
       }
-    }
-
-    for (let i = 0; i < resampled.length; i++) {
-      this.pendingSamples.push(resampled[i]);
+      this.prevSample = floatSamples[n - 1];
+      this.hasPrevSample = true;
+      this.resamplePos = pos - n;
     }
 
     while (this.pendingSamples.length >= FRAME_SAMPLES_100MS) {
@@ -289,5 +298,8 @@ export class BrowserAudioCapturer {
       this.audioCtx = null;
     }
     this.pendingSamples = [];
+    this.resamplePos = 0;
+    this.prevSample = 0;
+    this.hasPrevSample = false;
   }
 }

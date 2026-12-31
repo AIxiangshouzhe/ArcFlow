@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import com.shishifanyi.classroom.data.db.LectureSessionEntity
 import com.shishifanyi.classroom.data.db.TranscriptSegmentEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -139,6 +141,43 @@ object LectureExporter {
             sb.appendLine()
         }
         return sb.toString()
+    }
+
+    suspend fun shareExportAsync(
+        context: Context,
+        session: LectureSessionEntity,
+        segments: List<TranscriptSegmentEntity>,
+        format: ExportFormat
+    ): Result<Unit> = runCatching {
+        val (file, mimeType) = withContext(Dispatchers.IO) {
+            val content = when (format) {
+                ExportFormat.MARKDOWN -> buildMarkdown(session, segments)
+                ExportFormat.SRT -> buildSrt(segments)
+                ExportFormat.TXT -> buildPlainText(session, segments)
+            }
+            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val safeName = session.title.replace(Regex("[^a-zA-Z0-9\\u4e00-\\u9fa5_-]"), "_").take(40)
+            val targetFile = File(dir, "${safeName}_${session.id}.${format.ext}")
+            targetFile.writeText(content, Charsets.UTF_8)
+            targetFile to format.mimeType
+        }
+        withContext(Dispatchers.Main) {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, session.title)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "分享 ${format.label}").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        }
     }
 
     fun shareExport(

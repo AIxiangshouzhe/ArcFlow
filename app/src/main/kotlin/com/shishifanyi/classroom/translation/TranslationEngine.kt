@@ -154,7 +154,7 @@ class OpenAiCompatibleTranslator {
         apiKey: String,
         model: String
     ): Result<List<ExtractedTermCandidate>> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写主力 LLM API Key"))
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写主力或备用 LLM API Key"))
         val systemPrompt = """
             你是电气工程与电动汽车专业的助教。请从用户粘贴的课件/PPT/大纲文本中，提取最值得在课堂实时语音识别和翻译中重点保护的专业术语（最多 25 条）。
             请严格返回 JSON 数组，不要包含 Markdown 代码块或任何解释。格式如下：
@@ -196,7 +196,7 @@ class OpenAiCompatibleTranslator {
         apiKey: String,
         model: String
     ): Result<String> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写主力 LLM API Key"))
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("请先在设置中填写主力或备用 LLM API Key"))
         if (segments.isEmpty()) return@withContext Result.failure(IllegalStateException("本节课暂无转写内容"))
 
         val transcriptSample = segments.joinToString("\n") { seg ->

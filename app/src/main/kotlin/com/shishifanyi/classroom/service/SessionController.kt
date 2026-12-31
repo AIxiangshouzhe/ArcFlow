@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.update
 
 data class LiveSessionState(
     val isRunning: Boolean = false,
+    val isStarting: Boolean = false,
+    val isStopping: Boolean = false,
     val isPaused: Boolean = false,
     val sessionId: Long? = null,
     val courseId: Long = 1L,

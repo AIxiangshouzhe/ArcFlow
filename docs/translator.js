@@ -244,6 +244,45 @@ export async function testLlmTranslation({ baseUrl, apiKey, model, glossary }) {
   return `测试原句：${sample}\n译文：${zh}`;
 }
 
+async function runWithLlmFailover(settings, fn) {
+  let lastError = null;
+  if (settings?.llmApiKey?.trim()) {
+    try {
+      return await fn({
+        baseUrl: settings.llmBaseUrl,
+        apiKey: settings.llmApiKey,
+        model: settings.llmModel,
+      });
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (settings?.backupLlmEnabled && settings?.backupLlmApiKey?.trim()) {
+    try {
+      return await fn({
+        baseUrl: settings.backupLlmBaseUrl,
+        apiKey: settings.backupLlmApiKey,
+        model: settings.backupLlmModel,
+      });
+    } catch (err) {
+      lastError = err || lastError;
+    }
+  }
+  throw lastError || new Error("请先在设置中填写主力或备用 LLM API Key");
+}
+
+export async function extractTermsWithFailover({ slideText, courseName, settings }) {
+  return runWithLlmFailover(settings, ({ baseUrl, apiKey, model }) =>
+    extractTermsFromSlideText({ slideText, courseName, baseUrl, apiKey, model })
+  );
+}
+
+export async function generateSummaryWithFailover({ courseName, sessionTitle, segments, settings }) {
+  return runWithLlmFailover(settings, ({ baseUrl, apiKey, model }) =>
+    generateLectureSummary({ courseName, sessionTitle, segments, baseUrl, apiKey, model })
+  );
+}
+
 export async function extractTermsFromSlideText({ slideText, courseName, baseUrl, apiKey, model }) {
   if (!apiKey?.trim()) throw new Error("请先在设置中填写主力或备用 LLM API Key");
   const systemPrompt = [

@@ -13,8 +13,8 @@ import {
 } from "./core.js";
 import { LLM_PRESETS, loadSettings, saveSettings, store } from "./storage.js";
 import {
-  extractTermsFromSlideText,
-  generateLectureSummary,
+  extractTermsWithFailover,
+  generateSummaryWithFailover,
   testLlmTranslation,
   translateSegment,
 } from "./translator.js";
@@ -98,6 +98,7 @@ let timerInterval = null;
 let toastTimer = null;
 let socketBaseOffsetMs = 0;
 let lastUtteranceOffsetMs = 0;
+let isStarting = false;
 let isStopping = false;
 const inFlightTranslations = new Set();
 
@@ -146,7 +147,13 @@ function switchTab(tab) {
   if (tab === "glossary") renderGlossary();
   if (tab === "history") renderHistory();
   if (tab === "settings") syncSettingsUi();
-  if (tab === "live") updateMissingKeyBanner();
+  if (tab === "live") {
+    updateMissingKeyBanner();
+    if (state.autoScroll) {
+      const area = $("liveScrollArea");
+      area.scrollTop = area.scrollHeight;
+    }
+  }
 }
 
 function updateMissingKeyBanner() {
@@ -170,11 +177,19 @@ function updateLiveHeader() {
   msgEl.textContent = state.statusMessage || "";
   msgEl.classList.toggle("error", state.asrState === "error");
 
-  $("liveCourseSelect").disabled = state.isRunning;
+  $("liveCourseSelect").disabled = state.isRunning || isStarting;
   $("btnStart").classList.toggle("hidden", state.isRunning);
+  $("btnStart").disabled = isStarting;
+  const startSpan = $("btnStart").querySelector("span");
+  if (startSpan) startSpan.textContent = isStarting ? "启动中…" : "开始上课翻译";
   $("btnPause").classList.toggle("hidden", !state.isRunning);
   $("btnStarLatest").classList.toggle("hidden", !state.isRunning);
   $("btnStop").classList.toggle("hidden", !state.isRunning);
+  $("btnPause").disabled = isStopping;
+  $("btnStarLatest").disabled = isStopping;
+  $("btnStop").disabled = isStopping;
+  const stopSpan = $("btnStop").querySelector("span");
+  if (stopSpan) stopSpan.textContent = isStopping ? "保存中…" : "结束保存";
   $("btnPause").innerHTML = state.isPaused ? ICONS.play : ICONS.pause;
   $("interimBar").classList.toggle("hidden", !state.isRunning);
   $("interimTag").textContent = state.isPaused ? "PAUSED" : "LIVE";
@@ -264,7 +279,7 @@ function upsertLiveSegmentCard(seg) {
     list.appendChild(card);
   }
   updateLiveHeader();
-  if (state.autoScroll) {
+  if (state.autoScroll && state.activeTab === "live") {
     const area = $("liveScrollArea");
     area.scrollTop = area.scrollHeight;
   }
@@ -309,129 +324,138 @@ function getCourseAndGeneralTerms(courseId) {
 }
 
 async function startLecture() {
-  if (state.isRunning) return;
+  if (state.isRunning || isStarting || isStopping) return;
   if (!state.settings.deepgramApiKey?.trim()) {
     switchTab("settings");
     showToast("请先填写 Deepgram API Key");
     return;
   }
 
-  const courseId = Number($("liveCourseSelect").value || state.settings.activeCourseId || 1);
-  const course = state.courses.find((c) => c.id === courseId) || state.courses[0];
-  state.courseId = course?.id || 1;
-  state.courseName = course?.name || "EE & EV 课堂";
-
-  const { courseTerms, generalTerms } = getCourseAndGeneralTerms(state.courseId);
-  const seen = new Set();
-  state.courseGlossary = [...courseTerms, ...generalTerms].filter((t) => {
-    const k = t.englishTerm.toLowerCase();
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-
-  const budget = selectKeytermBudget(courseTerms, generalTerms, state.settings.deepgramModel);
-  const keytermParams = buildDeepgramQueryParams(courseTerms, generalTerms, state.settings.deepgramModel);
-
-  audioCapturer = new BrowserAudioCapturer({
-    onFrame: (pcmBuffer, rms) => {
-      updateEqualizer(rms);
-      if (pcmBuffer && !state.isPaused) {
-        const sent = deepgramClient?.sendAudio(pcmBuffer);
-        if (!sent) audioCapturer?.bufferUnsentFrame(pcmBuffer);
-      }
-    },
-    onError: (err) => {
-      state.asrState = "error";
-      state.statusMessage = err;
-      updateLiveHeader();
-    },
-  });
-  audioCapturer.agcEnabled = state.settings.agcEnabled;
-
+  isStarting = true;
+  updateLiveHeader();
   try {
-    await audioCapturer.start(state.settings.keepScreenOn);
-  } catch (err) {
-    showToast(err.message);
-    state.asrState = "error";
-    state.statusMessage = err.message;
-    updateLiveHeader();
-    audioCapturer = null;
-    return;
-  }
+    const courseId = Number($("liveCourseSelect").value || state.settings.activeCourseId || 1);
+    const course = state.courses.find((c) => c.id === courseId) || state.courses[0];
+    state.courseId = course?.id || 1;
+    state.courseName = course?.name || "EE & EV 课堂";
 
-  state.sessionStartMs = Date.now();
-  state.elapsedSeconds = 0;
-  state.seqCounter = 0;
-  state.segments = [];
-  state.recentTurns = [];
-  socketBaseOffsetMs = 0;
-  lastUtteranceOffsetMs = 0;
-  isStopping = false;
-  inFlightTranslations.clear();
-  state.isRunning = true;
-  state.isPaused = false;
-  state.autoScroll = true;
-  assembler.reset();
+    const { courseTerms, generalTerms } = getCourseAndGeneralTerms(state.courseId);
+    const seen = new Set();
+    state.courseGlossary = [...courseTerms, ...generalTerms].filter((t) => {
+      const k = t.englishTerm.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
 
-  const titleDate = new Date(state.sessionStartMs).toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  state.sessionId = await store.createSession({
-    courseId: state.courseId,
-    courseName: state.courseName,
-    title: `${state.courseName} · ${titleDate}`,
-  });
+    const budget = selectKeytermBudget(courseTerms, generalTerms, state.settings.deepgramModel);
+    const keytermParams = buildDeepgramQueryParams(courseTerms, generalTerms, state.settings.deepgramModel);
 
-  state.asrState = "connecting";
-  state.statusMessage = `已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})`;
-  renderLiveTranscript();
+    audioCapturer = new BrowserAudioCapturer({
+      onFrame: (pcmBuffer, rms) => {
+        updateEqualizer(rms);
+        if (pcmBuffer && !state.isPaused) {
+          const sent = deepgramClient?.sendAudio(pcmBuffer);
+          if (!sent) audioCapturer?.bufferUnsentFrame(pcmBuffer);
+        }
+      },
+      onError: (err) => {
+        state.asrState = "error";
+        state.statusMessage = err;
+        updateLiveHeader();
+      },
+    });
+    audioCapturer.agcEnabled = state.settings.agcEnabled;
 
-  deepgramClient = new DeepgramClient({
-    onEvent: handleDeepgramEvent,
-    onStateChange: (asrState, msg) => {
-      state.asrState = asrState;
-      if (asrState === "connected") {
-        state.statusMessage = `已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})`;
-      } else if (msg) {
-        state.statusMessage = msg;
-      }
+    try {
+      await audioCapturer.start(state.settings.keepScreenOn);
+    } catch (err) {
+      showToast(err.message);
+      state.asrState = "error";
+      state.statusMessage = err.message;
       updateLiveHeader();
-    },
-    onReconnectReplay: () => {
-      const unsent = audioCapturer?.drainUnsentAudio();
-      const replayMs = unsent ? Math.floor(unsent.byteLength / 32) : 0;
-      socketBaseOffsetMs = Math.max(
-        lastUtteranceOffsetMs,
-        Math.max(0, state.elapsedSeconds * 1000 - replayMs)
-      );
-      return unsent;
-    },
-  });
-
-  deepgramClient.connect({
-    apiKey: state.settings.deepgramApiKey,
-    model: state.settings.deepgramModel,
-    endpointingMs: state.settings.endpointingMs,
-    utteranceEndMs: state.settings.utteranceEndMs,
-    keytermParams,
-  });
-
-  clearInterval(timerInterval);
-  timerInterval = setInterval(() => {
-    if (!state.isRunning || state.isPaused) return;
-    state.elapsedSeconds++;
-    updateLiveHeader();
-    if (state.sessionId && state.elapsedSeconds % 5 === 0) {
-      store.updateSession(state.sessionId, {
-        durationSec: state.elapsedSeconds,
-        segmentCount: state.seqCounter,
-      });
+      audioCapturer = null;
+      return;
     }
-  }, 1000);
+
+    state.sessionStartMs = Date.now();
+    state.elapsedSeconds = 0;
+    state.seqCounter = 0;
+    state.segments = [];
+    state.recentTurns = [];
+    socketBaseOffsetMs = 0;
+    lastUtteranceOffsetMs = 0;
+    isStopping = false;
+    inFlightTranslations.clear();
+    state.isRunning = true;
+    state.isPaused = false;
+    state.autoScroll = true;
+    assembler.reset();
+
+    const titleDate = new Date(state.sessionStartMs).toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    state.sessionId = await store.createSession({
+      courseId: state.courseId,
+      courseName: state.courseName,
+      title: `${state.courseName} · ${titleDate}`,
+    });
+
+    state.asrState = "connecting";
+    state.statusMessage = `已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})`;
+    renderLiveTranscript();
+
+    deepgramClient = new DeepgramClient({
+      onEvent: handleDeepgramEvent,
+      onStateChange: (asrState, msg) => {
+        state.asrState = asrState;
+        if (asrState === "connected") {
+          state.statusMessage = `已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})`;
+        } else if (msg) {
+          state.statusMessage = msg;
+        }
+        updateLiveHeader();
+      },
+      onReconnectReplay: (isReconnect) => {
+        const unsent = audioCapturer?.drainUnsentAudio();
+        if (isReconnect) {
+          const replayMs = unsent ? Math.floor(unsent.byteLength / 32) : 0;
+          socketBaseOffsetMs = Math.max(
+            lastUtteranceOffsetMs,
+            Math.max(0, state.elapsedSeconds * 1000 - replayMs)
+          );
+        }
+        return unsent;
+      },
+    });
+
+    deepgramClient.connect({
+      apiKey: state.settings.deepgramApiKey,
+      model: state.settings.deepgramModel,
+      endpointingMs: state.settings.endpointingMs,
+      utteranceEndMs: state.settings.utteranceEndMs,
+      keytermParams,
+    });
+
+    clearInterval(timerInterval);
+    timerInterval = setInterval(() => {
+      if (!state.isRunning || state.isPaused) return;
+      state.elapsedSeconds++;
+      updateLiveHeader();
+      if (state.sessionId && state.elapsedSeconds % 5 === 0) {
+        store.updateSession(state.sessionId, {
+          durationSec: state.elapsedSeconds,
+          segmentCount: state.seqCounter,
+        });
+      }
+    }, 1000);
+  } finally {
+    isStarting = false;
+    updateLiveHeader();
+  }
 }
 
 function computeMonotonicOffsetMs(eventSec, advanceFloor) {
@@ -501,7 +525,7 @@ function persistAndTranslate(utterance) {
       durationSec: state.elapsedSeconds,
       segmentCount: state.segments.length,
     });
-    if (state.activeTab === "live" && state.sessionId === sid) {
+    if (state.sessionId === sid) {
       upsertLiveSegmentCard(segObj);
     }
 
@@ -521,7 +545,7 @@ function persistAndTranslate(utterance) {
     if (localSeg) {
       localSeg.chineseText = outcome.chineseText;
       localSeg.translationEngine = outcome.engineLabel;
-      if (state.activeTab === "live" && state.sessionId === sid) {
+      if (state.sessionId === sid) {
         upsertLiveSegmentCard(localSeg);
       }
     }
@@ -537,11 +561,11 @@ function persistAndTranslate(utterance) {
 }
 
 function togglePause() {
-  if (!state.isRunning) return;
+  if (!state.isRunning || isStopping) return;
   state.isPaused = !state.isPaused;
   if (audioCapturer) audioCapturer.isPaused = state.isPaused;
   if (state.isPaused) {
-    const flushed = assembler.flushAll(Math.max(0, Date.now() - state.sessionStartMs));
+    const flushed = assembler.flushAll(Math.max(lastUtteranceOffsetMs, state.elapsedSeconds * 1000));
     if (flushed) persistAndTranslate(flushed);
     updateEqualizer(0);
     $("interimText").textContent = "已暂停录音";
@@ -554,6 +578,8 @@ function togglePause() {
 async function stopLecture() {
   if (!state.isRunning || isStopping) return;
   isStopping = true;
+  state.statusMessage = "正在保存尾句与翻译…";
+  updateLiveHeader();
   try {
     clearInterval(timerInterval);
     timerInterval = null;
@@ -583,10 +609,10 @@ async function stopLecture() {
     state.asrState = "idle";
     state.statusMessage = `课程已保存（共 ${finalCount} 句）`;
     updateEqualizer(0);
-    updateLiveHeader();
     showToast("课堂记录已保存到本机");
   } finally {
     isStopping = false;
+    updateLiveHeader();
   }
 }
 
@@ -601,19 +627,37 @@ async function toggleSegmentStar(seg) {
 async function retranslateSeg(seg, courseId, courseName) {
   const { courseTerms, generalTerms } = getCourseAndGeneralTerms(courseId);
   const { matchedTerms } = matchGlossary(seg.englishText, [...courseTerms, ...generalTerms]);
+  const matchedRefs = matchedTerms.map((t) => ({
+    englishTerm: t.englishTerm,
+    chineseTranslation: t.chineseTranslation,
+    keepEnglish: t.keepEnglish,
+    notes: t.notes,
+  }));
+  const matchedTermsJson = JSON.stringify(matchedRefs);
+  const sessionSegs = await store.getSegmentsBySession(seg.sessionId);
+  const idx = sessionSegs.findIndex((x) => x.id === seg.id);
+  const recentContext = idx > 0
+    ? sessionSegs
+        .slice(Math.max(0, idx - 3), idx)
+        .filter((x) => x.chineseText && x.chineseText !== "翻译中…")
+        .map((x) => ({ english: x.englishText, chinese: x.chineseText }))
+    : [];
+
   const outcome = await translateSegment({
     englishText: seg.englishText,
     courseName,
     matchedTerms,
-    recentContext: [],
+    recentContext,
     settings: state.settings,
   });
   await store.updateSegment(seg.id, {
     chineseText: outcome.chineseText,
     translationEngine: outcome.engineLabel,
+    matchedTermsJson,
   });
   seg.chineseText = outcome.chineseText;
   seg.translationEngine = outcome.engineLabel;
+  seg.matchedTermsJson = matchedTermsJson;
   showToast(`已重译（${outcome.engineLabel}）`);
   if (state.activeTab === "detail") renderDetail();
   else upsertLiveSegmentCard(seg);
@@ -929,17 +973,10 @@ function openAiExtractModal() {
     const status = wrap.querySelector("#extractStatus");
     status.textContent = "正在提取术语…";
     try {
-      const useKey = state.settings.llmApiKey?.trim()
-        ? state.settings.llmApiKey
-        : state.settings.backupLlmEnabled ? state.settings.backupLlmApiKey : "";
-      const useUrl = state.settings.llmApiKey?.trim() ? state.settings.llmBaseUrl : state.settings.backupLlmBaseUrl;
-      const useModel = state.settings.llmApiKey?.trim() ? state.settings.llmModel : state.settings.backupLlmModel;
-      extracted = await extractTermsFromSlideText({
+      extracted = await extractTermsWithFailover({
         slideText: text,
         courseName: course?.name || "EE & EV",
-        baseUrl: useUrl,
-        apiKey: useKey,
-        model: useModel,
+        settings: state.settings,
       });
       status.textContent = `已提取 ${extracted.length} 条，勾选后点击「添加选中」：`;
       const resBox = wrap.querySelector("#extractResults");
@@ -1284,11 +1321,24 @@ function bindEvents() {
         });
         if (!outcome.isError) {
           okCount++;
+          const matchedRefs = matchedTerms.map((t) => ({
+            englishTerm: t.englishTerm,
+            chineseTranslation: t.chineseTranslation,
+            keepEnglish: t.keepEnglish,
+            notes: t.notes,
+          }));
+          const matchedTermsJson = JSON.stringify(matchedRefs);
           await store.updateSegment(seg.id, {
             chineseText: outcome.chineseText,
             translationEngine: outcome.engineLabel,
+            matchedTermsJson,
           });
-          segMap.set(seg.id, { ...seg, chineseText: outcome.chineseText, translationEngine: outcome.engineLabel });
+          segMap.set(seg.id, {
+            ...seg,
+            chineseText: outcome.chineseText,
+            translationEngine: outcome.engineLabel,
+            matchedTermsJson,
+          });
         }
       }
       showToast(`精译完成：${okCount}/${targets.length} 句已更新`);
@@ -1296,7 +1346,9 @@ function bindEvents() {
       showToast(`精译中断：${err.message}`);
     } finally {
       btn.disabled = false;
-      renderDetail();
+      if (state.activeTab === "detail" && state.detailSessionId === s.id) {
+        renderDetail();
+      }
     }
   };
   $("btnGenSummary").onclick = async () => {
@@ -1307,18 +1359,11 @@ function bindEvents() {
     btn.disabled = true;
     btn.innerHTML = `${ICONS.sparkle}<span>生成中…</span>`;
     try {
-      const useKey = state.settings.llmApiKey?.trim()
-        ? state.settings.llmApiKey
-        : state.settings.backupLlmEnabled ? state.settings.backupLlmApiKey : "";
-      const useUrl = state.settings.llmApiKey?.trim() ? state.settings.llmBaseUrl : state.settings.backupLlmBaseUrl;
-      const useModel = state.settings.llmApiKey?.trim() ? state.settings.llmModel : state.settings.backupLlmModel;
-      const md = await generateLectureSummary({
+      const md = await generateSummaryWithFailover({
         courseName: s.courseName,
         sessionTitle: s.title,
         segments: segs,
-        baseUrl: useUrl,
-        apiKey: useKey,
-        model: useModel,
+        settings: state.settings,
       });
       await store.updateSession(s.id, { summaryMarkdown: md });
       showToast("课后 AI 总结已生成");

@@ -62,6 +62,7 @@ class LectureTranslationService : LifecycleService() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val inFlightTranslations = ConcurrentHashMap.newKeySet<Job>()
+    private val isStarting = AtomicBoolean(false)
     private val isStopping = AtomicBoolean(false)
 
     @Volatile
@@ -103,144 +104,155 @@ class LectureTranslationService : LifecycleService() {
     }
 
     private fun startLectureSession(requestedCourseId: Long) {
-        if (SessionController.state.value.isRunning) return
+        if (SessionController.state.value.isRunning || isStopping.get() || !isStarting.compareAndSet(false, true)) return
 
+        SessionController.update { it.copy(isStarting = true, statusMessage = "正在启动课堂录音…") }
         promoteToForeground("正在启动课堂录音…", isPaused = false)
         acquireWakeLock()
 
         lifecycleScope.launch {
-            val settings = app.settingsRepository.settingsFlow.first()
-            currentSettings = settings
+            try {
+                val settings = app.settingsRepository.settingsFlow.first()
+                currentSettings = settings
 
-            if (settings.deepgramApiKey.isBlank()) {
-                SessionController.update {
-                    it.copy(
-                        isRunning = false,
-                        asrState = AsrConnectionState.ERROR,
-                        statusMessage = "请先在「设置」中填写 Deepgram API Key"
-                    )
-                }
-                releaseWakeLock()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return@launch
-            }
-
-            val courseId = if (requestedCourseId > 0) requestedCourseId else settings.activeCourseId
-            val allCourses = app.database.courseDao().getAll()
-            val course = allCourses.find { it.id == courseId } ?: allCourses.firstOrNull()
-            val resolvedCourseId = course?.id ?: 1L
-            currentCourseName = course?.name ?: "EE & EV 课堂"
-
-            val courseTerms = app.database.termDao().getByCourse(resolvedCourseId)
-            val generalCourse = allCourses.firstOrNull { it.isGeneral }
-            val generalTerms = if (generalCourse != null && generalCourse.id != resolvedCourseId) {
-                app.database.termDao().getByCourse(generalCourse.id)
-            } else emptyList()
-
-            currentGlossary = (courseTerms + generalTerms).distinctBy { it.englishTerm.lowercase() }
-            val budget = KeytermBudgeter.selectBudget(courseTerms, generalTerms, settings.deepgramModel)
-            val keytermParams = KeytermBudgeter.buildQueryParams(courseTerms, generalTerms, settings.deepgramModel)
-
-            sessionStartMs = System.currentTimeMillis()
-            elapsedSeconds = 0L
-            seqCounter = 0
-            socketBaseOffsetMs = 0L
-            lastUtteranceOffsetMs = 0L
-            isStopping.set(false)
-            inFlightTranslations.clear()
-            recentTurns.clear()
-            assembler.reset()
-            capturer.clearUnsentBuffer()
-            capturer.isPaused = false
-            capturer.agcEnabled = settings.agcEnabled
-
-            val titleDate = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(sessionStartMs))
-            val sessionId = app.database.lectureSessionDao().insert(
-                LectureSessionEntity(
-                    courseId = resolvedCourseId,
-                    courseName = currentCourseName,
-                    title = "$currentCourseName · $titleDate",
-                    startedAt = sessionStartMs
-                )
-            )
-            currentSessionId = sessionId
-
-            SessionController.update {
-                it.copy(
-                    isRunning = true,
-                    isPaused = false,
-                    sessionId = sessionId,
-                    courseId = resolvedCourseId,
-                    courseName = currentCourseName,
-                    elapsedSeconds = 0L,
-                    asrState = AsrConnectionState.CONNECTING,
-                    statusMessage = "已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})",
-                    audioLevel = 0f,
-                    interimText = "",
-                    activeKeytermCount = budget.selectedCount,
-                    activeKeytermTokens = budget.estimatedTokens,
-                    segments = emptyList()
-                )
-            }
-
-            // Watch live settings changes (e.g., AGC toggle or LLM mode switch mid-lecture)
-            settingsJob?.cancel()
-            settingsJob = lifecycleScope.launch {
-                app.settingsRepository.settingsFlow.collect { updated ->
-                    currentSettings = updated
-                    capturer.agcEnabled = updated.agcEnabled
-                }
-            }
-
-            // Observe DB segments so UI always reflects persisted source of truth
-            segmentsJob?.cancel()
-            segmentsJob = lifecycleScope.launch {
-                app.database.transcriptSegmentDao().observeBySession(sessionId).collect { list ->
-                    SessionController.update { it.copy(segments = list) }
-                }
-            }
-
-            deepgramClient = DeepgramStreamingClient(
-                scope = lifecycleScope,
-                onEvent = ::handleDeepgramEvent,
-                onStateChange = { state, msg ->
+                if (settings.deepgramApiKey.isBlank()) {
                     SessionController.update {
                         it.copy(
-                            asrState = state,
-                            statusMessage = msg ?: if (state == AsrConnectionState.CONNECTED) {
-                                "已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})"
-                            } else it.statusMessage
+                            isRunning = false,
+                            isStarting = false,
+                            asrState = AsrConnectionState.ERROR,
+                            statusMessage = "请先在「设置」中填写 Deepgram API Key"
                         )
                     }
-                    updateNotification(
-                        "${state.label} · ${LectureExporter.formatDuration(elapsedSeconds)}",
-                        capturer.isPaused
-                    )
-                },
-                onReconnectedReplayRequest = {
-                    val unsent = capturer.drainUnsentAudio()
-                    val replayDurationMs = (unsent.size / 32L).coerceAtLeast(0L)
-                    socketBaseOffsetMs = maxOf(
-                        lastUtteranceOffsetMs,
-                        (elapsedSeconds * 1000L - replayDurationMs).coerceAtLeast(0L)
-                    )
-                    unsent
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return@launch
                 }
-            ).also {
-                it.connect(
-                    DeepgramConfig(
-                        apiKey = settings.deepgramApiKey,
-                        model = settings.deepgramModel,
-                        endpointingMs = settings.endpointingMs,
-                        utteranceEndMs = settings.utteranceEndMs,
-                        keytermParams = keytermParams
+
+                val courseId = if (requestedCourseId > 0) requestedCourseId else settings.activeCourseId
+                val allCourses = app.database.courseDao().getAll()
+                val course = allCourses.find { it.id == courseId } ?: allCourses.firstOrNull()
+                val resolvedCourseId = course?.id ?: 1L
+                currentCourseName = course?.name ?: "EE & EV 课堂"
+
+                val courseTerms = app.database.termDao().getByCourse(resolvedCourseId)
+                val generalCourse = allCourses.firstOrNull { it.isGeneral }
+                val generalTerms = if (generalCourse != null && generalCourse.id != resolvedCourseId) {
+                    app.database.termDao().getByCourse(generalCourse.id)
+                } else emptyList()
+
+                currentGlossary = (courseTerms + generalTerms).distinctBy { it.englishTerm.lowercase() }
+                val budget = KeytermBudgeter.selectBudget(courseTerms, generalTerms, settings.deepgramModel)
+                val keytermParams = KeytermBudgeter.buildQueryParams(courseTerms, generalTerms, settings.deepgramModel)
+
+                sessionStartMs = System.currentTimeMillis()
+                elapsedSeconds = 0L
+                seqCounter = 0
+                socketBaseOffsetMs = 0L
+                lastUtteranceOffsetMs = 0L
+                isStopping.set(false)
+                inFlightTranslations.clear()
+                recentTurns.clear()
+                assembler.reset()
+                capturer.clearUnsentBuffer()
+                capturer.isPaused = false
+                capturer.agcEnabled = settings.agcEnabled
+
+                val titleDate = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(sessionStartMs))
+                val sessionId = app.database.lectureSessionDao().insert(
+                    LectureSessionEntity(
+                        courseId = resolvedCourseId,
+                        courseName = currentCourseName,
+                        title = "$currentCourseName · $titleDate",
+                        startedAt = sessionStartMs
                     )
                 )
-            }
+                currentSessionId = sessionId
 
-            startTimerLoop()
-            startCaptureLoop()
+                SessionController.update {
+                    it.copy(
+                        isRunning = true,
+                        isStarting = false,
+                        isStopping = false,
+                        isPaused = false,
+                        sessionId = sessionId,
+                        courseId = resolvedCourseId,
+                        courseName = currentCourseName,
+                        elapsedSeconds = 0L,
+                        asrState = AsrConnectionState.CONNECTING,
+                        statusMessage = "已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})",
+                        audioLevel = 0f,
+                        interimText = "",
+                        activeKeytermCount = budget.selectedCount,
+                        activeKeytermTokens = budget.estimatedTokens,
+                        segments = emptyList()
+                    )
+                }
+
+                // Watch live settings changes (e.g., AGC toggle or LLM mode switch mid-lecture)
+                settingsJob?.cancel()
+                settingsJob = lifecycleScope.launch {
+                    app.settingsRepository.settingsFlow.collect { updated ->
+                        currentSettings = updated
+                        capturer.agcEnabled = updated.agcEnabled
+                    }
+                }
+
+                // Observe DB segments so UI always reflects persisted source of truth
+                segmentsJob?.cancel()
+                segmentsJob = lifecycleScope.launch {
+                    app.database.transcriptSegmentDao().observeBySession(sessionId).collect { list ->
+                        SessionController.update { it.copy(segments = list) }
+                    }
+                }
+
+                deepgramClient = DeepgramStreamingClient(
+                    scope = lifecycleScope,
+                    onEvent = ::handleDeepgramEvent,
+                    onStateChange = { state, msg ->
+                        SessionController.update {
+                            it.copy(
+                                asrState = state,
+                                statusMessage = msg ?: if (state == AsrConnectionState.CONNECTED) {
+                                    "已注入 ${budget.selectedCount} 个专业热词 (${budget.estimatedTokens}/${budget.tokenLimit})"
+                                } else it.statusMessage
+                            )
+                        }
+                        updateNotification(
+                            "${state.label} · ${LectureExporter.formatDuration(elapsedSeconds)}",
+                            capturer.isPaused
+                        )
+                    },
+                    onSocketOpenedReplayRequest = { isReconnect ->
+                        val unsent = capturer.drainUnsentAudio()
+                        if (isReconnect) {
+                            val replayDurationMs = (unsent.size / 32L).coerceAtLeast(0L)
+                            socketBaseOffsetMs = maxOf(
+                                lastUtteranceOffsetMs,
+                                (elapsedSeconds * 1000L - replayDurationMs).coerceAtLeast(0L)
+                            )
+                        }
+                        unsent
+                    }
+                ).also {
+                    it.connect(
+                        DeepgramConfig(
+                            apiKey = settings.deepgramApiKey,
+                            model = settings.deepgramModel,
+                            endpointingMs = settings.endpointingMs,
+                            utteranceEndMs = settings.utteranceEndMs,
+                            keytermParams = keytermParams
+                        )
+                    )
+                }
+
+                startTimerLoop()
+                startCaptureLoop()
+            } finally {
+                isStarting.set(false)
+                SessionController.update { it.copy(isStarting = false) }
+            }
         }
     }
 
@@ -397,9 +409,10 @@ class LectureTranslationService : LifecycleService() {
     }
 
     private fun togglePause(pause: Boolean) {
+        if (!SessionController.state.value.isRunning || isStopping.get()) return
         capturer.isPaused = pause
         if (pause) {
-            assembler.flushAll((System.currentTimeMillis() - sessionStartMs).coerceAtLeast(0L))
+            assembler.flushAll(maxOf(lastUtteranceOffsetMs, elapsedSeconds * 1000L))
                 ?.let { persistAndTranslate(it) }
             SessionController.update {
                 it.copy(isPaused = true, audioLevel = 0f, interimText = "")
@@ -426,6 +439,14 @@ class LectureTranslationService : LifecycleService() {
         deepgramClient = null
         captureJob?.cancel()
         timerJob?.cancel()
+        SessionController.update {
+            it.copy(
+                isStopping = true,
+                audioLevel = 0f,
+                interimText = "",
+                statusMessage = "正在保存尾句与翻译…"
+            )
+        }
 
         app.applicationScope.launch {
             try {
@@ -455,6 +476,7 @@ class LectureTranslationService : LifecycleService() {
                 SessionController.update {
                     it.copy(
                         isRunning = false,
+                        isStopping = false,
                         isPaused = false,
                         audioLevel = 0f,
                         interimText = "",
@@ -465,6 +487,7 @@ class LectureTranslationService : LifecycleService() {
                 currentSessionId = null
             } finally {
                 isStopping.set(false)
+                SessionController.update { it.copy(isStopping = false) }
                 withContext(Dispatchers.Main) {
                     releaseWakeLock()
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -557,6 +580,7 @@ class LectureTranslationService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        isStarting.set(false)
         captureJob?.cancel()
         timerJob?.cancel()
         settingsJob?.cancel()

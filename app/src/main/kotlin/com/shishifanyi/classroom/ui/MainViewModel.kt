@@ -303,6 +303,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun <T> runWithLlmFailover(
+        block: suspend (baseUrl: String, apiKey: String, model: String) -> Result<T>
+    ): Result<T> {
+        val s = settings.value
+        var lastFailure: Throwable? = null
+        if (s.llmApiKey.isNotBlank()) {
+            val primary = block(s.llmBaseUrl, s.llmApiKey, s.llmModel)
+            if (primary.isSuccess) return primary
+            lastFailure = primary.exceptionOrNull()
+        }
+        if (s.backupLlmEnabled && s.backupLlmApiKey.isNotBlank()) {
+            val backup = block(s.backupLlmBaseUrl, s.backupLlmApiKey, s.backupLlmModel)
+            if (backup.isSuccess) return backup
+            lastFailure = backup.exceptionOrNull() ?: lastFailure
+        }
+        return Result.failure(lastFailure ?: IllegalStateException("请先在设置中填写主力或备用 LLM API Key"))
+    }
+
     fun deleteCourse(course: CourseEntity) {
         if (liveState.value.isRunning && liveState.value.courseId == course.id) {
             _toastMessage.value = "正在录制该课程，请先结束录制后再删除"
@@ -313,6 +331,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
+            if (db.courseDao().count() <= 1) {
+                _toastMessage.value = "至少需保留一个课程"
+                return@launch
+            }
             val fallback = courses.value.firstOrNull { it.id != course.id }
             db.courseDao().delete(course)
             _selectedGlossaryCourseId.value = fallback?.id
@@ -375,17 +397,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _extractingTerms.value = true
             val result = try {
-                val s = settings.value
-                val useKey = s.llmApiKey.ifBlank { if (s.backupLlmEnabled) s.backupLlmApiKey else "" }
-                val useUrl = if (s.llmApiKey.isNotBlank()) s.llmBaseUrl else s.backupLlmBaseUrl
-                val useModel = if (s.llmApiKey.isNotBlank()) s.llmModel else s.backupLlmModel
-                app.translationCoordinator.llmTranslator.extractTermsFromSlideText(
-                    slideText = slideText,
-                    courseName = courseName,
-                    baseUrl = useUrl,
-                    apiKey = useKey,
-                    model = useModel
-                )
+                runWithLlmFailover { baseUrl, apiKey, model ->
+                    app.translationCoordinator.llmTranslator.extractTermsFromSlideText(
+                        slideText = slideText,
+                        courseName = courseName,
+                        baseUrl = baseUrl,
+                        apiKey = apiKey,
+                        model = model
+                    )
+                }
             } finally {
                 _extractingTerms.value = false
             }
@@ -434,18 +454,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _summaryGenerating.value = true
             val res = try {
-                val s = settings.value
-                val useKey = s.llmApiKey.ifBlank { if (s.backupLlmEnabled) s.backupLlmApiKey else "" }
-                val useUrl = if (s.llmApiKey.isNotBlank()) s.llmBaseUrl else s.backupLlmBaseUrl
-                val useModel = if (s.llmApiKey.isNotBlank()) s.llmModel else s.backupLlmModel
-                app.translationCoordinator.llmTranslator.generateLectureSummary(
-                    courseName = session.courseName,
-                    sessionTitle = session.title,
-                    segments = segments,
-                    baseUrl = useUrl,
-                    apiKey = useKey,
-                    model = useModel
-                )
+                runWithLlmFailover { baseUrl, apiKey, model ->
+                    app.translationCoordinator.llmTranslator.generateLectureSummary(
+                        courseName = session.courseName,
+                        sessionTitle = session.title,
+                        segments = segments,
+                        baseUrl = baseUrl,
+                        apiKey = apiKey,
+                        model = model
+                    )
+                }
             } finally {
                 _summaryGenerating.value = false
             }
