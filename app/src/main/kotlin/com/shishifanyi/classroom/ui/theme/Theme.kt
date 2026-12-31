@@ -5,11 +5,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 
-private val CinemaDarkColorScheme = darkColorScheme(
+private val ObsidianDarkColorScheme = darkColorScheme(
     primary = CinemaPrimary,
     onPrimary = CinemaOnPrimary,
     primaryContainer = CinemaSurfaceVariant,
-    onPrimaryContainer = CinemaPrimary,
+    onPrimaryContainer = CinemaPrimaryBright,
     secondary = CinemaSecondary,
     onSecondary = CinemaOnSecondary,
     secondaryContainer = CinemaSurfaceVariant,
@@ -24,7 +24,7 @@ private val CinemaDarkColorScheme = darkColorScheme(
     error = CinemaError
 )
 
-private val DaylightLightColorScheme = lightColorScheme(
+private val PorcelainLightColorScheme = lightColorScheme(
     primary = LightPrimary,
     onPrimary = LightOnPrimary,
     primaryContainer = LightSurfaceVariant,
@@ -47,7 +47,7 @@ fun VoltCaptionTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) CinemaDarkColorScheme else DaylightLightColorScheme
+    val colorScheme = if (darkTheme) ObsidianDarkColorScheme else PorcelainLightColorScheme
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,

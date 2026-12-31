@@ -1,4 +1,4 @@
-// Main UI controller for 声弧 · ArcFlow Web / PWA
+// Main UI controller for 声弧 · ArcFlow Web / PWA (Obsidian Glass Edition)
 import { BrowserAudioCapturer } from "./audio-capture.js";
 import {
   buildDeepgramQueryParams,
@@ -20,6 +20,51 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
+const ICONS = {
+  sun: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+  moon: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+  eye: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  eyeOff: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/></svg>`,
+  refresh: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`,
+  note: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+  starFilled: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2.5 2.9 5.88 6.5.94-4.7 4.58 1.11 6.47L12 17.3l-5.81 3.07 1.11-6.47-4.7-4.58 6.5-.94L12 2.5Z"/></svg>`,
+  starOutline: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="m12 2.5 2.9 5.88 6.5.94-4.7 4.58 1.11 6.47L12 17.3l-5.81 3.07 1.11-6.47-4.7-4.58 6.5-.94L12 2.5Z"/></svg>`,
+  trash: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`,
+  pause: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg><span>暂停</span>`,
+  play: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4.5v15a1 1 0 0 0 1.52.85l12.2-7.5a1 1 0 0 0 0-1.7L7.52 3.65A1 1 0 0 0 6 4.5Z"/></svg><span>继续</span>`,
+  sparkle: `<svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>`,
+};
+
+const EQ_BAR_COUNT = 16;
+let eqBars = [];
+
+function initEqualizer() {
+  const wrap = $("eqWaveform");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  eqBars = [];
+  for (let i = 0; i < EQ_BAR_COUNT; i++) {
+    const bar = document.createElement("div");
+    bar.className = "eq-bar";
+    wrap.appendChild(bar);
+    eqBars.push(bar);
+  }
+}
+
+function updateEqualizer(rms) {
+  if (!eqBars.length) return;
+  const now = performance.now() / 180;
+  const level = state.isPaused ? 0 : Math.min(1, Math.max(0, rms));
+  const mid = (EQ_BAR_COUNT - 1) / 2;
+  for (let i = 0; i < EQ_BAR_COUNT; i++) {
+    const bell = 1 - Math.abs(i - mid) / (mid + 1.5);
+    const wave = 0.55 + 0.45 * Math.sin(now + i * 0.72);
+    const h = level < 0.01 ? 3 : Math.round(4 + level * bell * wave * 16);
+    eqBars[i].style.height = `${h}px`;
+    eqBars[i].classList.toggle("active", level > 0.04);
+  }
+}
+
 const state = {
   settings: loadSettings(),
   courses: [],
@@ -28,7 +73,6 @@ const state = {
   activeTab: "live",
   detailSessionId: null,
   detailStarredOnly: false,
-  // Live session
   isRunning: false,
   isPaused: false,
   sessionId: null,
@@ -70,8 +114,8 @@ function escapeHtml(s) {
 function applyTheme() {
   document.body.classList.toggle("theme-dark", state.settings.darkMode);
   document.body.classList.toggle("theme-light", !state.settings.darkMode);
-  $("metaThemeColor").content = state.settings.darkMode ? "#0A0F14" : "#F4F7FA";
-  $("btnThemeToggle").textContent = state.settings.darkMode ? "☀" : "☾";
+  $("metaThemeColor").content = state.settings.darkMode ? "#06090D" : "#F5F7FB";
+  $("btnThemeToggle").innerHTML = state.settings.darkMode ? ICONS.sun : ICONS.moon;
 }
 
 function maybeShowIosInstallBanner() {
@@ -89,8 +133,7 @@ function switchTab(tab) {
   state.activeTab = tab;
   document.querySelectorAll(".tab-view").forEach((s) => s.classList.remove("active"));
   $(`tab-${tab}`).classList.add("active");
-  const showNav = tab !== "detail";
-  $("bottomNav").classList.toggle("hidden", !showNav);
+  $("bottomNav").classList.toggle("hidden", tab === "detail");
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tab);
   });
@@ -126,10 +169,11 @@ function updateLiveHeader() {
   $("btnPause").classList.toggle("hidden", !state.isRunning);
   $("btnStarLatest").classList.toggle("hidden", !state.isRunning);
   $("btnStop").classList.toggle("hidden", !state.isRunning);
-  $("btnPause").textContent = state.isPaused ? "▶ 继续" : "⏸ 暂停";
+  $("btnPause").innerHTML = state.isPaused ? ICONS.play : ICONS.pause;
   $("interimBar").classList.toggle("hidden", !state.isRunning);
+  $("interimTag").textContent = state.isPaused ? "PAUSED" : "LIVE";
   $("liveEmpty").classList.toggle("hidden", state.segments.length > 0);
-  $("liveEmptyTitle").textContent = state.isRunning ? "正在聆听老师发言…" : "准备就绪 · 声弧 ArcFlow";
+  $("liveEmptyTitle").textContent = state.isRunning ? "正在聆听老师发言…" : "精准聆听每一堂专业课";
 }
 
 function renderCourseSelects() {
@@ -174,17 +218,17 @@ function buildSegmentCard(seg, { onStar, onNote, onRetranslate }) {
         ${seg.translationEngine ? `<span class="seg-engine">${escapeHtml(seg.translationEngine)}</span>` : ""}
       </div>
       <div class="seg-actions">
-        <button class="icon-btn" data-act="retrans" title="重新翻译">↻</button>
-        <button class="icon-btn" data-act="note" title="课堂笔记">✎</button>
-        <button class="icon-btn ${seg.isStarred ? "starred" : ""}" data-act="star" title="标记重点">${
-          seg.isStarred ? "★" : "☆"
+        <button class="icon-btn" data-act="retrans" title="重新翻译" aria-label="重新翻译">${ICONS.refresh}</button>
+        <button class="icon-btn" data-act="note" title="课堂笔记" aria-label="课堂笔记">${ICONS.note}</button>
+        <button class="icon-btn ${seg.isStarred ? "starred" : ""}" data-act="star" title="标记重点" aria-label="标记重点">${
+          seg.isStarred ? ICONS.starFilled : ICONS.starOutline
         }</button>
       </div>
     </div>
     <div class="seg-en" style="font-size:${Math.max(13, fontSize - 3)}px">${escapeHtml(seg.englishText)}</div>
     <div class="seg-zh" style="font-size:${fontSize}px">${escapeHtml(seg.chineseText || "翻译中…")}</div>
     ${chipsHtml ? `<div class="term-chips">${chipsHtml}</div>` : ""}
-    ${seg.userNote ? `<div class="seg-note">📝 ${escapeHtml(seg.userNote)}</div>` : ""}
+    ${seg.userNote ? `<div class="seg-note">${ICONS.note}<span>${escapeHtml(seg.userNote)}</span></div>` : ""}
   `;
 
   div.querySelector('[data-act="star"]').onclick = () => onStar(seg);
@@ -262,10 +306,9 @@ async function startLecture() {
   const budget = selectKeytermBudget(courseTerms, generalTerms, state.settings.deepgramModel);
   const keytermParams = buildDeepgramQueryParams(courseTerms, generalTerms, state.settings.deepgramModel);
 
-  // Initialize AudioContext inside user gesture FIRST for iOS Safari
   audioCapturer = new BrowserAudioCapturer({
     onFrame: (pcmBuffer, rms) => {
-      $("audioMeterFill").style.width = `${Math.round(Math.min(1, rms) * 100)}%`;
+      updateEqualizer(rms);
       if (pcmBuffer && !state.isPaused) {
         deepgramClient?.sendAudio(pcmBuffer);
       }
@@ -440,7 +483,7 @@ function togglePause() {
   if (state.isPaused) {
     const flushed = assembler.flushAll(Math.max(0, Date.now() - state.sessionStartMs));
     if (flushed) persistAndTranslate(flushed);
-    $("audioMeterFill").style.width = "0%";
+    updateEqualizer(0);
     $("interimText").textContent = "已暂停录音";
   } else {
     $("interimText").textContent = "等待语音输入…";
@@ -471,7 +514,7 @@ async function stopLecture() {
   state.isPaused = false;
   state.asrState = "idle";
   state.statusMessage = `课程已保存（共 ${state.seqCounter} 句）`;
-  $("audioMeterFill").style.width = "0%";
+  updateEqualizer(0);
   updateLiveHeader();
   showToast("课堂记录已保存到本机");
 }
@@ -505,7 +548,6 @@ async function retranslateSeg(seg, courseId, courseName) {
   else renderLiveTranscript();
 }
 
-// Modal helper
 function openModal({ title, bodyEl, buttons }) {
   $("modalTitle").textContent = title;
   const body = $("modalBody");
@@ -530,9 +572,9 @@ function closeModal() {
 function openTermInfoModal(term) {
   const wrap = document.createElement("div");
   wrap.innerHTML = `
-    <p><strong>标准译名：</strong>${escapeHtml(term.chineseTranslation)}</p>
-    ${term.notes ? `<p><strong>说明：</strong>${escapeHtml(term.notes)}</p>` : ""}
-    <p class="muted">${term.keepEnglish ? "翻译策略：保留英文括号（中文（English））" : "翻译策略：直接译为中文"}</p>
+    <p style="margin:4px 0"><strong>标准译名：</strong>${escapeHtml(term.chineseTranslation)}</p>
+    ${term.notes ? `<p style="margin:4px 0;color:var(--text-secondary)"><strong>说明：</strong>${escapeHtml(term.notes)}</p>` : ""}
+    <p class="muted" style="margin:8px 0 0">${term.keepEnglish ? "翻译策略：保留英文括号（中文（English））" : "翻译策略：直接译为中文"}</p>
   `;
   openModal({
     title: term.englishTerm,
@@ -544,7 +586,7 @@ function openTermInfoModal(term) {
 function openNoteModal(seg) {
   const wrap = document.createElement("div");
   wrap.innerHTML = `
-    <p class="muted">${escapeHtml(seg.chineseText || seg.englishText)}</p>
+    <p class="muted" style="margin:0">${escapeHtml(seg.chineseText || seg.englishText)}</p>
     <textarea id="modalNoteInput" class="textarea" placeholder="批注 / 考试提示">${escapeHtml(seg.userNote || "")}</textarea>
   `;
   openModal({
@@ -618,13 +660,13 @@ function renderGlossary() {
         </div>
         ${term.notes ? `<div class="muted" style="margin-top:3px">${escapeHtml(term.notes)}</div>` : ""}
         <div class="badge-row">
-          ${term.boostInAsr ? '<span class="badge">ASR 热词加权</span>' : ""}
+          ${term.boostInAsr ? '<span class="badge">ASR 热词</span>' : ""}
           ${term.keepEnglish ? '<span class="badge amber">保留英文</span>' : ""}
         </div>
       </div>
-      <div>
-        <button class="icon-btn" data-act="edit">✎</button>
-        <button class="icon-btn" data-act="del">🗑</button>
+      <div class="term-actions">
+        <button class="icon-btn" data-act="edit" aria-label="编辑">${ICONS.note}</button>
+        <button class="icon-btn" data-act="del" aria-label="删除">${ICONS.trash}</button>
       </div>
     `;
     card.querySelector('[data-act="edit"]').onclick = () => openTermEditModal(term);
@@ -646,10 +688,10 @@ function openTermEditModal(term = null) {
     <input id="tZh" class="input" value="${escapeHtml(term?.chineseTranslation || "")}">
     <label class="field-label">备注 / 解释</label>
     <input id="tNote" class="input" value="${escapeHtml(term?.notes || "")}">
-    <label class="switch-row"><span>译文保留英文括号</span><input id="tKeep" type="checkbox" class="toggle" ${
+    <label class="switch-row"><span class="switch-title">译文保留英文括号</span><input id="tKeep" type="checkbox" class="toggle" ${
       term?.keepEnglish !== false ? "checked" : ""
     }></label>
-    <label class="switch-row"><span>加入 Deepgram 热词</span><input id="tBoost" type="checkbox" class="toggle" ${
+    <label class="switch-row"><span class="switch-title">加入 Deepgram 热词</span><input id="tBoost" type="checkbox" class="toggle" ${
       term?.boostInAsr !== false ? "checked" : ""
     }></label>
   `;
@@ -724,7 +766,7 @@ function openNewCourseModal() {
 function openCsvImportModal() {
   const wrap = document.createElement("div");
   wrap.innerHTML = `
-    <p class="muted">每行一条，支持英文逗号、Tab 或等号分隔：<br>SVPWM,空间矢量脉宽调制,逆变器调制</p>
+    <p class="muted" style="margin:0">每行一条，支持英文逗号、Tab 或等号分隔：<br>SVPWM,空间矢量脉宽调制,逆变器调制</p>
     <textarea id="csvInput" class="textarea" placeholder="PMSM,永磁同步电机&#10;SOC,荷电状态"></textarea>
   `;
   openModal({
@@ -764,7 +806,7 @@ function openAiExtractModal() {
   const course = state.courses.find((c) => c.id === state.glossaryCourseId);
   const wrap = document.createElement("div");
   wrap.innerHTML = `
-    <p class="muted">粘贴本节课 PPT / 讲义英文文本，AI 自动提取适合「${escapeHtml(course?.name || "")}」的专业术语。</p>
+    <p class="muted" style="margin:0">粘贴本节课 PPT / 讲义英文文本，AI 自动提取适合「${escapeHtml(course?.name || "")}」的专业术语。</p>
     <textarea id="slideInput" class="textarea" placeholder="粘贴英文课件文字…"></textarea>
     <div id="extractStatus" class="muted"></div>
     <div id="extractResults"></div>
@@ -800,7 +842,7 @@ function openAiExtractModal() {
         )
         .join("");
     } catch (err) {
-      status.textContent = `❌ ${err.message}`;
+      status.textContent = `提取失败：${err.message}`;
     }
   };
 
@@ -867,12 +909,12 @@ async function renderHistory() {
     card.innerHTML = `
       <div class="term-item-main">
         <div class="term-item-title">${escapeHtml(s.title)}</div>
-        <div class="muted" style="margin-top:4px">${new Date(s.startedAt).toLocaleString("zh-CN")} · ${formatDuration(
+        <div class="muted tabular" style="margin-top:4px">${new Date(s.startedAt).toLocaleString("zh-CN")} · ${formatDuration(
       s.durationSec
     )} · ${s.segmentCount} 句</div>
-        ${s.summaryMarkdown ? '<div style="margin-top:5px"><span class="badge amber">✨ 已生成 AI 总结</span></div>' : ""}
+        ${s.summaryMarkdown ? `<div class="badge-row"><span class="badge amber">已生成 AI 总结</span></div>` : ""}
       </div>
-      <button class="icon-btn" data-act="del" title="删除">🗑</button>
+      <button class="icon-btn" data-act="del" title="删除" aria-label="删除">${ICONS.trash}</button>
     `;
     card.onclick = (ev) => {
       if (ev.target.closest('[data-act="del"]')) return;
@@ -899,7 +941,7 @@ async function renderDetail() {
 
   $("detailTitle").textContent = session.title;
   $("btnFilterAll").textContent = `全部 (${segs.length})`;
-  $("btnFilterStarred").textContent = `★ 仅看重点 (${segs.filter((s) => s.isStarred).length})`;
+  $("btnFilterStarred").textContent = `仅看重点 (${segs.filter((s) => s.isStarred).length})`;
   $("btnFilterAll").classList.toggle("active", !state.detailStarredOnly);
   $("btnFilterStarred").classList.toggle("active", state.detailStarredOnly);
 
@@ -928,6 +970,9 @@ async function renderDetail() {
 function syncSettingsUi() {
   const s = state.settings;
   $("setDgKey").value = s.deepgramApiKey || "";
+  $("btnToggleDgKey").innerHTML = $("setDgKey").type === "password" ? ICONS.eye : ICONS.eyeOff;
+  $("btnToggleLlmKey").innerHTML = $("setLlmKey").type === "password" ? ICONS.eye : ICONS.eyeOff;
+
   document.querySelectorAll("[data-dg-model]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.dgModel === s.deepgramModel);
   });
@@ -966,7 +1011,6 @@ function syncSettingsUi() {
 }
 
 function bindEvents() {
-  // Navigation
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.onclick = () => switchTab(btn.dataset.tab);
   });
@@ -976,7 +1020,6 @@ function bindEvents() {
     $("iosInstallBanner").classList.add("hidden");
   };
 
-  // Live topbar
   $("liveCourseSelect").onchange = (ev) => {
     state.settings = saveSettings({ activeCourseId: Number(ev.target.value) });
     state.glossaryCourseId = Number(ev.target.value);
@@ -994,7 +1037,6 @@ function bindEvents() {
     applyTheme();
   };
 
-  // Smart scroll
   const scrollArea = $("liveScrollArea");
   scrollArea.addEventListener("scroll", () => {
     const dist = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight;
@@ -1007,7 +1049,6 @@ function bindEvents() {
     $("btnScrollBottom").classList.add("hidden");
   };
 
-  // Transport controls
   $("btnStart").onclick = startLecture;
   $("btnPause").onclick = togglePause;
   $("btnStop").onclick = stopLecture;
@@ -1016,14 +1057,12 @@ function bindEvents() {
     if (latest) await toggleSegmentStar(latest);
   };
 
-  // Glossary
   $("btnNewCourse").onclick = openNewCourseModal;
   $("btnAddTerm").onclick = () => openTermEditModal(null);
   $("btnCsvImport").onclick = openCsvImportModal;
   $("btnAiExtract").onclick = openAiExtractModal;
   $("glossarySearch").oninput = renderGlossary;
 
-  // History & Detail
   $("historySearch").oninput = renderHistory;
   $("btnDetailBack").onclick = () => switchTab("history");
   $("btnFilterAll").onclick = () => {
@@ -1061,8 +1100,9 @@ function bindEvents() {
     const s = await store.getSession(state.detailSessionId);
     const segs = await store.getSegmentsBySession(state.detailSessionId);
     if (!s) return;
-    $("btnGenSummary").disabled = true;
-    $("btnGenSummary").textContent = "生成中…";
+    const btn = $("btnGenSummary");
+    btn.disabled = true;
+    btn.innerHTML = `${ICONS.sparkle}<span>生成中…</span>`;
     try {
       const md = await generateLectureSummary({
         courseName: s.courseName,
@@ -1078,8 +1118,8 @@ function bindEvents() {
     } catch (err) {
       showToast(`生成失败：${err.message}`);
     } finally {
-      $("btnGenSummary").disabled = false;
-      $("btnGenSummary").textContent = "✨ AI 总结";
+      btn.disabled = false;
+      btn.innerHTML = `${ICONS.sparkle}<span>AI 总结</span>`;
     }
   };
   $("detailExportSelect").onchange = async (ev) => {
@@ -1093,14 +1133,15 @@ function bindEvents() {
     if (result === "downloaded") showToast(`已导出 .${fmt} 文件`);
   };
 
-  // Settings
   $("btnToggleDgKey").onclick = () => {
     const inp = $("setDgKey");
     inp.type = inp.type === "password" ? "text" : "password";
+    $("btnToggleDgKey").innerHTML = inp.type === "password" ? ICONS.eye : ICONS.eyeOff;
   };
   $("btnToggleLlmKey").onclick = () => {
     const inp = $("setLlmKey");
     inp.type = inp.type === "password" ? "text" : "password";
+    $("btnToggleLlmKey").innerHTML = inp.type === "password" ? ICONS.eye : ICONS.eyeOff;
   };
   $("setDgKey").oninput = (ev) => {
     state.settings = saveSettings({ deepgramApiKey: ev.target.value.trim() });
@@ -1158,12 +1199,15 @@ function bindEvents() {
     const btn = $("btnTestDg");
     const out = $("testDgResult");
     btn.disabled = true;
+    out.className = "test-result";
     out.textContent = "正在连接 Deepgram…";
     try {
       const msg = await testDeepgramConnection(state.settings.deepgramApiKey, state.settings.deepgramModel);
-      out.textContent = `✅ ${msg}`;
+      out.className = "test-result ok";
+      out.textContent = `验证通过 · ${msg}`;
     } catch (err) {
-      out.textContent = `❌ ${err.message}`;
+      out.className = "test-result err";
+      out.textContent = `连接失败 · ${err.message}`;
     } finally {
       btn.disabled = false;
     }
@@ -1173,6 +1217,7 @@ function bindEvents() {
     const btn = $("btnTestLlm");
     const out = $("testLlmResult");
     btn.disabled = true;
+    out.className = "test-result";
     out.textContent = "正在测试专业句翻译…";
     try {
       const msg = await testLlmTranslation({
@@ -1181,9 +1226,11 @@ function bindEvents() {
         model: state.settings.llmModel,
         glossary: state.allTerms,
       });
-      out.textContent = `✅ ${msg}`;
+      out.className = "test-result ok";
+      out.textContent = `验证通过\n${msg}`;
     } catch (err) {
-      out.textContent = `❌ ${err.message}`;
+      out.className = "test-result err";
+      out.textContent = `请求失败 · ${err.message}`;
     } finally {
       btn.disabled = false;
     }
@@ -1195,6 +1242,7 @@ function bindEvents() {
 }
 
 async function init() {
+  initEqualizer();
   applyTheme();
   maybeShowIosInstallBanner();
   bindEvents();

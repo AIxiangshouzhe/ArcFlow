@@ -3,38 +3,52 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#0A0F14" id="metaThemeColor">
+  <meta name="theme-color" content="#06090D" id="metaThemeColor">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="声弧">
-  <title>声弧 · ArcFlow — 课堂实时英译中</title>
+  <title>声弧 · ArcFlow</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body class="theme-dark">
+  <div class="ambient-layer" aria-hidden="true">
+    <div class="ambient-glow ambient-cyan"></div>
+    <div class="ambient-glow ambient-gold"></div>
+  </div>
+
   <div id="app" class="app-shell">
     <!-- Subtle iOS Add-to-Home-Screen Banner -->
     <div id="iosInstallBanner" class="ios-banner hidden">
-      <span>📲 点击 Safari 底部「分享」→「添加到主屏幕」，即可全屏使用<strong>声弧</strong>（上课时请保持亮屏）</span>
-      <button id="iosBannerClose" class="icon-btn" aria-label="关闭提示">✕</button>
+      <div class="ios-banner-inner">
+        <svg class="ico ico-sm accent-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>
+        </svg>
+        <span>在 Safari 点击「分享」→「添加到主屏幕」，即可全屏运行<strong>声弧</strong>（上课时请保持亮屏）</span>
+      </div>
+      <button id="iosBannerClose" class="icon-btn" aria-label="关闭提示">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
     </div>
 
-    <!-- Main View Container -->
     <main id="mainContent" class="main-content">
       <!-- Tab: Live Classroom -->
       <section id="tab-live" class="tab-view active">
-        <header class="topbar">
+        <header class="topbar glass">
           <div class="topbar-row">
             <div class="brand-course">
-              <img src="./icon.svg" alt="" class="brand-icon">
-              <select id="liveCourseSelect" class="course-select" aria-label="选择课程"></select>
+              <img src="./icon.svg" alt="ArcFlow" class="brand-icon">
+              <div class="course-select-wrap">
+                <select id="liveCourseSelect" class="course-select" aria-label="选择课程"></select>
+                <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </div>
             </div>
             <div class="topbar-actions">
-              <button id="btnFontDec" class="icon-btn" title="缩小字号">A-</button>
-              <button id="btnFontInc" class="icon-btn" title="放大字号">A+</button>
-              <button id="btnThemeToggle" class="icon-btn" title="切换深色/浅色">☀</button>
+              <button id="btnFontDec" class="icon-btn mono-btn" title="缩小字号" aria-label="缩小字号">A<span class="sub-sign">−</span></button>
+              <button id="btnFontInc" class="icon-btn mono-btn" title="放大字号" aria-label="放大字号">A<span class="sub-sign">+</span></button>
+              <button id="btnThemeToggle" class="icon-btn" title="切换深色/浅色" aria-label="切换主题"></button>
             </div>
           </div>
           <div class="status-row">
@@ -42,65 +56,136 @@
               <span class="dot idle"></span>
               <span id="statusLabel">未连接</span>
             </span>
-            <span id="sessionMetrics" class="metrics">00:00 · 0 句</span>
+            <span id="sessionMetrics" class="metrics tabular">00:00 · 0 句</span>
           </div>
           <div id="statusMessage" class="status-message"></div>
         </header>
 
         <div id="missingKeyBanner" class="notice-banner hidden">
-          <div>
-            <strong>尚未配置 Deepgram API Key</strong>
-            <p>点击前往「设置」填入 Key（仅保存在本机浏览器），可选填 DeepSeek / 通义千问 Key 获得专业术语翻译。</p>
+          <div class="notice-left">
+            <div class="notice-icon-wrap">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.15-8.15"/><path d="m17 6 2 2"/><path d="m14.5 8.5 2 2"/>
+              </svg>
+            </div>
+            <div>
+              <strong>尚未配置 Deepgram API Key</strong>
+              <p>前往「设置」填入 Key（仅存本机浏览器），可选配 LLM 以解锁专业术语精译。</p>
+            </div>
           </div>
-          <button id="btnGoSettings" class="btn btn-tonal">去设置</button>
+          <button id="btnGoSettings" class="btn btn-tonal btn-sm">配置</button>
         </div>
 
         <div id="liveScrollArea" class="scroll-area">
-          <div id="liveEmpty" class="empty-state">
-            <div class="empty-mic">🎙</div>
-            <h2 id="liveEmptyTitle">准备就绪 · 声弧 ArcFlow</h2>
-            <p>已预置 124 条电气工程与电动汽车专业术语<br>点击下方「开始上课翻译」即可实时双语转写</p>
-            <p class="ios-tip">iPhone 网页版提示：受 iOS 系统限制，请保持页面亮屏放在桌上（暗室深色模式更省电）</p>
+          <div id="liveEmpty" class="empty-state hero-empty">
+            <div class="hero-emblem" aria-hidden="true">
+              <svg viewBox="0 0 180 180" class="hero-emblem-svg">
+                <defs>
+                  <radialGradient id="emblemGlow" cx="50%" cy="46%" r="50%">
+                    <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+                    <stop offset="65%" stop-color="#38BDF8" stop-opacity="0.04"/>
+                    <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+                  </radialGradient>
+                  <linearGradient id="emblemArc" x1="42" y1="98" x2="138" y2="98" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#0284C7"/>
+                    <stop offset="50%" stop-color="#7DD3FC"/>
+                    <stop offset="100%" stop-color="#38BDF8"/>
+                  </linearGradient>
+                </defs>
+                <circle cx="90" cy="90" r="82" fill="url(#emblemGlow)"/>
+                <circle cx="90" cy="90" r="72" fill="none" stroke="currentColor" stroke-opacity="0.08" stroke-width="1"/>
+                <circle cx="90" cy="90" r="56" fill="none" stroke="currentColor" stroke-opacity="0.11" stroke-width="1" stroke-dasharray="3 6"/>
+                <path d="M46,101 C56,70 71,52 90,52 C109,52 124,70 134,101" fill="none" stroke="#38BDF8" stroke-opacity="0.18" stroke-width="14" stroke-linecap="round"/>
+                <path d="M50,108 C65,126 78,125 90,102 C102,79 115,78 130,96" fill="none" stroke="#38BDF8" stroke-opacity="0.58" stroke-width="3.6" stroke-linecap="round"/>
+                <path d="M46,101 C56,70 71,52 90,52 C109,52 124,70 134,101" fill="none" stroke="url(#emblemArc)" stroke-width="5.2" stroke-linecap="round"/>
+                <path d="M72,92 L72,107 M90,78 L90,109 M108,92 L108,107" fill="none" stroke="#BAE6FD" stroke-opacity="0.88" stroke-width="3.2" stroke-linecap="round"/>
+                <circle cx="90" cy="52" r="7" fill="#F5C451" fill-opacity="0.25"/>
+                <circle cx="90" cy="52" r="3.4" fill="#F5C451"/>
+              </svg>
+            </div>
+            <div class="eyebrow">ARCFLOW · 声弧同传</div>
+            <h2 id="liveEmptyTitle" class="hero-title">精准聆听每一堂专业课</h2>
+            <p class="hero-desc">专为电气工程与电动汽车课堂打造的低延迟双语字幕工作台</p>
+            <div class="readiness-chips">
+              <span class="readiness-chip"><span class="chip-dot cyan"></span>Deepgram Nova-3</span>
+              <span class="readiness-chip"><span class="chip-dot gold"></span>124 条 EE/EV 术语</span>
+              <span class="readiness-chip"><span class="chip-dot green"></span>本机加密存储</span>
+            </div>
+            <p class="ios-tip">iPhone 网页版请保持页面亮屏放在桌面 · 暗室深色模式极低功耗</p>
           </div>
           <div id="liveTranscriptList" class="transcript-list"></div>
         </div>
 
-        <button id="btnScrollBottom" class="fab-bottom hidden" title="回到底部">↓ 回到底部</button>
+        <button id="btnScrollBottom" class="fab-bottom hidden" title="回到底部">
+          <svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+          <span>最新内容</span>
+        </button>
 
-        <div id="interimBar" class="interim-bar hidden">
-          <div class="meter-track"><div id="audioMeterFill" class="meter-fill"></div></div>
+        <div id="interimBar" class="interim-bar glass hidden">
+          <div class="eq-row">
+            <div id="eqWaveform" class="eq-waveform" aria-hidden="true"></div>
+            <span id="interimTag" class="interim-tag">LIVE</span>
+          </div>
           <div id="interimText" class="interim-text">等待语音输入…</div>
         </div>
 
-        <footer class="transport-bar">
-          <button id="btnStart" class="btn btn-primary btn-full">🎙 开始上课翻译</button>
-          <button id="btnPause" class="btn btn-tonal hidden">⏸ 暂停</button>
-          <button id="btnStarLatest" class="btn btn-tonal hidden" title="标记最新一句为重点">★</button>
-          <button id="btnStop" class="btn btn-danger hidden">■ 结束保存</button>
+        <footer class="transport-bar glass">
+          <button id="btnStart" class="btn btn-primary btn-full btn-glow">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>
+            </svg>
+            <span>开始上课翻译</span>
+          </button>
+          <button id="btnPause" class="btn btn-tonal transport-flex hidden"></button>
+          <button id="btnStarLatest" class="btn btn-tonal btn-icon-sq hidden" title="标记最新一句为重点" aria-label="标记重点">
+            <svg class="ico ico-sm gold-ico" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2.5 2.9 5.88 6.5.94-4.7 4.58 1.11 6.47L12 17.3l-5.81 3.07 1.11-6.47-4.7-4.58 6.5-.94L12 2.5Z"/></svg>
+          </button>
+          <button id="btnStop" class="btn btn-danger transport-flex hidden">
+            <svg class="ico ico-xs" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+            <span>结束保存</span>
+          </button>
         </footer>
       </section>
 
       <!-- Tab: Glossary -->
       <section id="tab-glossary" class="tab-view">
-        <header class="topbar">
+        <header class="topbar glass">
           <div class="topbar-row">
-            <h1 class="page-title">专业术语库（EE & EV）</h1>
-            <button id="btnNewCourse" class="btn btn-outline btn-sm">+ 新建课程</button>
+            <div>
+              <div class="eyebrow-sm">TERMINOLOGY</div>
+              <h1 class="page-title">专业术语库</h1>
+            </div>
+            <button id="btnNewCourse" class="btn btn-outline btn-sm">
+              <svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>新建课程</span>
+            </button>
           </div>
           <div id="glossaryCourseTabs" class="chip-scroll"></div>
           <div class="budget-box">
             <div class="budget-row">
               <span id="budgetLabel">Nova-3 热词预算：0/0 词</span>
-              <span id="budgetCount" class="accent">0 / 350 tokens</span>
+              <span id="budgetCount" class="accent tabular">0 / 350 tokens</span>
             </div>
             <div class="progress-track"><div id="budgetBar" class="progress-fill"></div></div>
           </div>
           <div class="action-row">
-            <button id="btnCsvImport" class="btn btn-outline btn-sm">批量导入</button>
-            <button id="btnAiExtract" class="btn btn-primary btn-sm">✨ 课件 AI 提取</button>
-            <button id="btnAddTerm" class="btn btn-tonal btn-sm">+ 添加术语</button>
+            <button id="btnCsvImport" class="btn btn-outline btn-sm">
+              <svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+              <span>批量导入</span>
+            </button>
+            <button id="btnAiExtract" class="btn btn-primary btn-sm">
+              <svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+              <span>课件提取</span>
+            </button>
+            <button id="btnAddTerm" class="btn btn-tonal btn-sm">
+              <svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>添加</span>
+            </button>
           </div>
-          <input id="glossarySearch" type="search" class="input" placeholder="搜索英文术语、中文或备注…">
+          <div class="search-wrap">
+            <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="glossarySearch" type="search" class="input input-search" placeholder="搜索英文术语、中文译名或备注…">
+          </div>
         </header>
         <div class="scroll-area">
           <div id="glossaryList" class="card-list"></div>
@@ -109,13 +194,21 @@
 
       <!-- Tab: History -->
       <section id="tab-history" class="tab-view">
-        <header class="topbar">
-          <h1 class="page-title">历史课堂记录</h1>
-          <input id="historySearch" type="search" class="input" placeholder="全文检索课程、英文/中文或笔记…">
+        <header class="topbar glass">
+          <div>
+            <div class="eyebrow-sm">ARCHIVE</div>
+            <h1 class="page-title">历史课堂记录</h1>
+          </div>
+          <div class="search-wrap">
+            <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="historySearch" type="search" class="input input-search" placeholder="全文检索课程、英文/中文或笔记…">
+          </div>
         </header>
         <div class="scroll-area">
           <div id="historyEmpty" class="empty-state hidden">
-            <div class="empty-mic">🗂</div>
+            <div class="empty-icon-ring">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            </div>
             <p id="historyEmptyText">还没有课堂记录</p>
           </div>
           <div id="historyList" class="card-list"></div>
@@ -124,27 +217,41 @@
 
       <!-- View: Session Detail -->
       <section id="tab-detail" class="tab-view">
-        <header class="topbar">
+        <header class="topbar glass">
           <div class="topbar-row">
-            <button id="btnDetailBack" class="icon-btn">← 返回</button>
-            <h1 id="detailTitle" class="page-title ellipsis">课堂详情</h1>
-            <button id="btnDetailRename" class="icon-btn" title="重命名">✎</button>
+            <button id="btnDetailBack" class="icon-btn back-btn">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+              <span>返回</span>
+            </button>
+            <h1 id="detailTitle" class="page-title ellipsis center-title">课堂详情</h1>
+            <button id="btnDetailRename" class="icon-btn" title="重命名" aria-label="重命名">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
           </div>
           <div class="action-row wrap">
             <button id="btnFilterAll" class="chip active">全部</button>
-            <button id="btnFilterStarred" class="chip">★ 仅看重点</button>
-            <button id="btnGenSummary" class="btn btn-outline btn-sm">✨ AI 总结</button>
-            <select id="detailExportSelect" class="course-select btn-sm" aria-label="导出格式">
-              <option value="">导出 / 分享…</option>
-              <option value="md">Markdown 笔记 (.md)</option>
-              <option value="srt">双语字幕 (.srt)</option>
-              <option value="txt">纯文本 (.txt)</option>
-            </select>
+            <button id="btnFilterStarred" class="chip">仅看重点</button>
+            <button id="btnGenSummary" class="btn btn-outline btn-sm">
+              <svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+              <span>AI 总结</span>
+            </button>
+            <div class="course-select-wrap">
+              <select id="detailExportSelect" class="course-select select-compact" aria-label="导出格式">
+                <option value="">导出 / 分享</option>
+                <option value="md">Markdown (.md)</option>
+                <option value="srt">双语字幕 (.srt)</option>
+                <option value="txt">纯文本 (.txt)</option>
+              </select>
+              <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </div>
           </div>
         </header>
         <div class="scroll-area">
           <div id="detailSummaryCard" class="summary-card hidden">
-            <div class="summary-title">✨ 课后 AI 总结与词汇回顾</div>
+            <div class="summary-title">
+              <svg class="ico ico-xs gold-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+              <span>课后 AI 总结与词汇回顾</span>
+            </div>
             <pre id="detailSummaryText" class="summary-body"></pre>
           </div>
           <div id="detailSegmentList" class="transcript-list"></div>
@@ -153,112 +260,152 @@
 
       <!-- Tab: Settings -->
       <section id="tab-settings" class="tab-view">
-        <header class="topbar">
-          <h1 class="page-title">设置与接口配置</h1>
+        <header class="topbar glass">
+          <div>
+            <div class="eyebrow-sm">PREFERENCES</div>
+            <h1 class="page-title">设置与接口配置</h1>
+          </div>
         </header>
         <div class="scroll-area settings-scroll">
           <div class="card settings-card">
-            <h2 class="card-title">1. Deepgram 流式语音识别（主力 ASR）</h2>
-            <label class="field-label">Deepgram API Key（仅存在本机）</label>
+            <div class="card-head">
+              <span class="step-index">01</span>
+              <h2 class="card-title">Deepgram 流式语音识别</h2>
+            </div>
+            <label class="field-label">API Key（仅加密保存于本机浏览器）</label>
             <div class="input-group">
-              <input id="setDgKey" type="password" class="input" placeholder="粘贴你的 Deepgram API Key">
-              <button id="btnToggleDgKey" class="icon-btn">👁</button>
+              <input id="setDgKey" type="password" class="input mono-input" placeholder="粘贴你的 Deepgram API Key">
+              <button id="btnToggleDgKey" class="icon-btn" aria-label="显示或隐藏 Key"></button>
             </div>
             <label class="field-label">识别模型</label>
-            <div class="chip-row">
-              <button data-dg-model="nova-3" class="chip">nova-3（推荐 · keyterm）</button>
-              <button data-dg-model="nova-2" class="chip">nova-2</button>
+            <div class="segmented-row">
+              <button data-dg-model="nova-3" class="chip seg-btn">nova-3 · 热词增强</button>
+              <button data-dg-model="nova-2" class="chip seg-btn">nova-2 · 兼容</button>
             </div>
-            <label class="field-label">VAD 断句静音阈值：<span id="valEndpointing">500</span> ms</label>
+            <label class="field-label">VAD 断句静音阈值 <span class="val-badge tabular"><span id="valEndpointing">500</span> ms</span></label>
             <input id="setEndpointing" type="range" min="200" max="1500" step="100" class="slider">
-            <label class="field-label">UtteranceEnd 句末判定：<span id="valUtteranceEnd">1200</span> ms</label>
+            <label class="field-label">UtteranceEnd 句末判定 <span class="val-badge tabular"><span id="valUtteranceEnd">1200</span> ms</span></label>
             <input id="setUtteranceEnd" type="range" min="1000" max="3000" step="200" class="slider">
             <label class="switch-row">
               <div>
-                <div>教室远场自动增益（AGC）</div>
-                <small class="muted">坐后排时增强老师人声并抑制削波</small>
+                <div class="switch-title">教室远场自动增益（AGC）</div>
+                <small class="muted">后排收音时自适应增强人声并软限幅防爆音</small>
               </div>
               <input id="setAgc" type="checkbox" class="toggle">
             </label>
-            <button id="btnTestDg" class="btn btn-primary btn-full">测试 Deepgram 连接</button>
+            <button id="btnTestDg" class="btn btn-primary btn-full">测试 Deepgram 握手连接</button>
             <div id="testDgResult" class="test-result"></div>
           </div>
 
           <div class="card settings-card">
-            <h2 class="card-title">2. 翻译引擎与术语增强</h2>
-            <label class="radio-row">
-              <input type="radio" name="transMode" value="AUTO">
-              <div>
-                <strong>智能混合（推荐）</strong>
-                <small class="muted">优先 AI 大模型 + 术语表，留空 Key 或异常时自动降级免费直译 + 术语注释</small>
-              </div>
-            </label>
-            <label class="radio-row">
-              <input type="radio" name="transMode" value="LLM_ONLY">
-              <div>
-                <strong>仅 AI 大模型</strong>
-                <small class="muted">只用 OpenAI 兼容接口翻译（精准学术术语）</small>
-              </div>
-            </label>
-            <label class="radio-row">
-              <input type="radio" name="transMode" value="FREE_FALLBACK">
-              <div>
-                <strong>仅免费直译 + 术语注释</strong>
-                <small class="muted">无需额外 LLM Key（使用 MyMemory 免费接口 + 词库后注释）</small>
-              </div>
-            </label>
+            <div class="card-head">
+              <span class="step-index">02</span>
+              <h2 class="card-title">翻译引擎与术语增强</h2>
+            </div>
+            <div class="mode-stack">
+              <label class="radio-card">
+                <input type="radio" name="transMode" value="AUTO">
+                <div>
+                  <strong>智能混合（推荐）</strong>
+                  <small class="muted">优先 AI 大模型 + 术语表，留空或异常自动降级免费直译</small>
+                </div>
+              </label>
+              <label class="radio-card">
+                <input type="radio" name="transMode" value="LLM_ONLY">
+                <div>
+                  <strong>仅 AI 大模型</strong>
+                  <small class="muted">只使用 OpenAI 兼容接口（最高学术术语精度）</small>
+                </div>
+              </label>
+              <label class="radio-card">
+                <input type="radio" name="transMode" value="FREE_FALLBACK">
+                <div>
+                  <strong>仅免费直译 + 术语注释</strong>
+                  <small class="muted">无需 LLM Key（MyMemory 接口 + 词库后注释）</small>
+                </div>
+              </label>
+            </div>
 
             <label class="field-label">LLM 快捷预设（OpenAI 兼容）</label>
             <div id="llmPresetRow" class="chip-scroll"></div>
 
             <label class="field-label">Base URL</label>
-            <input id="setLlmUrl" type="url" class="input" placeholder="https://api.deepseek.com/v1">
+            <input id="setLlmUrl" type="url" class="input mono-input" placeholder="https://api.deepseek.com/v1">
             <label class="field-label">模型名称</label>
-            <input id="setLlmModel" type="text" class="input" placeholder="deepseek-chat">
-            <label class="field-label">LLM API Key（可选，留空自动走免费直译）</label>
+            <input id="setLlmModel" type="text" class="input mono-input" placeholder="deepseek-chat">
+            <label class="field-label">LLM API Key（可选）</label>
             <div class="input-group">
-              <input id="setLlmKey" type="password" class="input" placeholder="粘贴 LLM API Key">
-              <button id="btnToggleLlmKey" class="icon-btn">👁</button>
+              <input id="setLlmKey" type="password" class="input mono-input" placeholder="留空自动降级免费直译">
+              <button id="btnToggleLlmKey" class="icon-btn" aria-label="显示或隐藏 Key"></button>
             </div>
             <button id="btnTestLlm" class="btn btn-outline btn-full">测试 EE/EV 专业句翻译</button>
             <div id="testLlmResult" class="test-result"></div>
           </div>
 
           <div class="card settings-card">
-            <h2 class="card-title">3. 课堂显示偏好</h2>
-            <label class="field-label">译文字号：<span id="valFontSize">17</span> px</label>
+            <div class="card-head">
+              <span class="step-index">03</span>
+              <h2 class="card-title">显示与课堂体验</h2>
+            </div>
+            <label class="field-label">译文字号 <span class="val-badge tabular"><span id="valFontSize">17</span> px</span></label>
             <input id="setFontSize" type="range" min="14" max="26" step="1" class="slider">
             <label class="switch-row">
-              <span>暗室护眼深色模式</span>
+              <span class="switch-title">黑曜石暗室护眼模式</span>
               <input id="setDarkMode" type="checkbox" class="toggle">
             </label>
             <label class="switch-row">
-              <span>上课时保持屏幕常亮（WakeLock）</span>
+              <span class="switch-title">上课时保持屏幕常亮（WakeLock）</span>
               <input id="setKeepScreenOn" type="checkbox" class="toggle">
             </label>
           </div>
 
           <div class="card settings-card privacy-card">
-            <h2 class="card-title">隐私与数据说明</h2>
-            <p class="muted">声弧 Web/PWA 是纯前端应用，没有中转服务器。你的 API Key 和全部课堂记录仅存储在当前手机浏览器本地（localStorage / IndexedDB），音频直接通过加密 WebSocket（WSS）发往 Deepgram 官方服务器。</p>
-            <p class="muted" style="margin-top:8px;">源码开源地址：<a href="https://github.com/AIxiangshouzhe/ArcFlow" target="_blank" rel="noopener">github.com/AIxiangshouzhe/ArcFlow</a></p>
+            <div class="card-head">
+              <span class="step-index">04</span>
+              <h2 class="card-title">隐私架构与开源仓库</h2>
+            </div>
+            <p class="muted">声弧 Web/PWA 采用纯前端零中转架构：你的 API Key 与全部课堂记录仅存储在当前设备（localStorage / IndexedDB），音频流经 WSS 加密通道直达 Deepgram 官方节点。</p>
+            <a class="repo-link" href="https://github.com/AIxiangshouzhe/ArcFlow" target="_blank" rel="noopener">
+              <span>github.com/AIxiangshouzhe/ArcFlow</span>
+              <svg class="ico ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+            </a>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Navigation -->
-    <nav id="bottomNav" class="bottom-nav">
-      <button data-tab="live" class="nav-item active"><span>🎙</span><small>课堂</small></button>
-      <button data-tab="glossary" class="nav-item"><span>📘</span><small>术语库</small></button>
-      <button data-tab="history" class="nav-item"><span>🕘</span><small>历史</small></button>
-      <button data-tab="settings" class="nav-item"><span>⚙</span><small>设置</small></button>
+    <!-- Frosted Glass Bottom Dock -->
+    <nav id="bottomNav" class="bottom-nav glass">
+      <button data-tab="live" class="nav-item active">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>
+        </svg>
+        <small>课堂</small>
+      </button>
+      <button data-tab="glossary" class="nav-item">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
+        </svg>
+        <small>术语库</small>
+      </button>
+      <button data-tab="history" class="nav-item">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+        </svg>
+        <small>历史</small>
+      </button>
+      <button data-tab="settings" class="nav-item">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+        </svg>
+        <small>设置</small>
+      </button>
     </nav>
   </div>
 
-  <!-- Reusable Modal -->
+  <!-- Reusable Glass Modal -->
   <div id="modalBackdrop" class="modal-backdrop hidden">
-    <div class="modal">
+    <div class="modal glass">
       <h3 id="modalTitle" class="modal-title"></h3>
       <div id="modalBody" class="modal-body"></div>
       <div id="modalFooter" class="modal-footer"></div>

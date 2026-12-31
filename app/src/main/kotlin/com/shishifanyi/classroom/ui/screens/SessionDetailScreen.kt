@@ -1,5 +1,6 @@
 package com.shishifanyi.classroom.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,26 +17,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -84,59 +85,63 @@ fun SessionDetailScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                title = {
-                    Text(
-                        session?.title ?: "课堂详情",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                actions = {
-                    IconButton(onClick = {
-                        titleDraft = session?.title.orEmpty()
-                        showRenameDialog = true
-                    }) {
-                        Icon(Icons.Default.Edit, contentDescription = "重命名")
-                    }
-                    IconButton(onClick = { showExportMenu = true }) {
-                        Icon(Icons.Default.Share, contentDescription = "导出分享")
-                    }
-                    DropdownMenu(
-                        expanded = showExportMenu,
-                        onDismissRequest = { showExportMenu = false }
-                    ) {
-                        ExportFormat.entries.forEach { fmt ->
-                            DropdownMenuItem(
-                                text = { Text("导出 ${fmt.label}") },
-                                onClick = {
-                                    showExportMenu = false
-                                    session?.let { s ->
-                                        LectureExporter.shareExport(context, s, segments, fmt)
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    title = {
+                        Text(
+                            session?.title ?: "课堂详情",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            titleDraft = session?.title.orEmpty()
+                            showRenameDialog = true
+                        }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "重命名", modifier = Modifier.size(19.dp))
+                        }
+                        IconButton(onClick = { showExportMenu = true }) {
+                            Icon(Icons.Rounded.Share, contentDescription = "导出分享", modifier = Modifier.size(19.dp))
+                        }
+                        DropdownMenu(
+                            expanded = showExportMenu,
+                            onDismissRequest = { showExportMenu = false }
+                        ) {
+                            ExportFormat.entries.forEach { fmt ->
+                                DropdownMenuItem(
+                                    text = { Text("导出 ${fmt.label}") },
+                                    onClick = {
+                                        showExportMenu = false
+                                        session?.let { s ->
+                                            LectureExporter.shareExport(context, s, segments, fmt)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
-                }
-            )
+                )
+                HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outline)
+            }
         }
     ) { innerPadding ->
         val s = session
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
                 .padding(innerPadding),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Row(
@@ -153,21 +158,22 @@ fun SessionDetailScreen(
                         selected = starredOnly,
                         onClick = { starredOnly = true },
                         leadingIcon = {
-                            Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp), tint = CinemaSecondary)
+                            Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(15.dp), tint = CinemaSecondary)
                         },
                         label = { Text("仅看重点 (${segments.count { it.isStarred }})") }
                     )
                     Spacer(Modifier.weight(1f))
                     OutlinedButton(
                         enabled = s != null && segments.isNotEmpty() && !summarizing,
-                        onClick = { if (s != null) viewModel.generateSummary(s, segments) }
+                        onClick = { if (s != null) viewModel.generateSummary(s, segments) },
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         if (summarizing) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
                         }
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text("AI 总结")
                     }
                 }
@@ -175,21 +181,23 @@ fun SessionDetailScreen(
 
             if (s != null && s.summaryMarkdown.isNotBlank()) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        shape = RoundedCornerShape(14.dp),
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, CinemaSecondary.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CinemaSecondary, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = CinemaSecondary, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(7.dp))
                                 Text("课后 AI 总结与词汇回顾", style = MaterialTheme.typography.titleMedium, color = CinemaSecondary)
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(9.dp))
                             Text(
                                 text = s.summaryMarkdown,
-                                style = MaterialTheme.typography.bodyMedium
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -217,6 +225,7 @@ fun SessionDetailScreen(
     if (showRenameDialog) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("修改课程标题") },
             text = {
                 OutlinedTextField(
@@ -239,6 +248,7 @@ fun SessionDetailScreen(
     noteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { noteTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("编辑课堂笔记") },
             text = {
                 OutlinedTextField(
@@ -261,14 +271,17 @@ fun SessionDetailScreen(
     inspectedTerm?.let { term ->
         AlertDialog(
             onDismissRequest = { inspectedTerm = null },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(term.englishTerm) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("中文：${term.chineseTranslation}", style = MaterialTheme.typography.titleMedium)
-                    if (term.notes.isNotBlank()) Text("备注：${term.notes}")
+                    if (term.notes.isNotBlank()) {
+                        Text("备注：${term.notes}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { inspectedTerm = null }) { Text("关闭") } }
+            confirmButton = { Button(onClick = { inspectedTerm = null }) { Text("关闭") } }
         )
     }
 }
