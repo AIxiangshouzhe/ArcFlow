@@ -1,6 +1,6 @@
 # 声弧 · ArcFlow
 
-专为**电气工程与电动汽车（EE & EV）**长时间英文课堂设计的原生 Android 实时英译中同传软件。
+专为**电气工程与电动汽车（EE & EV）**长时间英文课堂设计的跨平台实时英译中同传软件（覆盖 **Android / Web PWA / 原生 iOS**）。
 
 ## 核心特性
 - **Deepgram 流式语音识别（Nova-3 / Nova-2）**：基于 WebSocket 低延迟流式转写，内置 16kHz 教室远场 AGC 自动增益、KeepAlive 保活、断线指数退避重连与 10 秒音频环形缓冲补传。
@@ -13,7 +13,13 @@
   - **免 Key 兜底升级为行内术语占位保护**：通过 `ARCX0X` 占位符保护把 `SiC MOSFET`、`PMSM` 等专业词自然嵌回译文句子，不再拼接丑陋的句尾注释。
   - **课后一键批量精译**：降级或失败句自动标记 `待精译`，下课后在历史详情页点击 **「一键精译」** 即可用 AI 带上下文批量润色。
 - **Android 端彻底瘦身**：已移除笨重的 Google ML Kit 模型依赖，无需连 Google 服务下载模型，安装包大幅减小。
-- **长时课堂稳态**：前台麦克风服务（Foreground Service）+ 部分 `WakeLock` 防熄屏中断；每句话实时写入 Room SQLite 数据库，绝不丢失整堂课记录。
+- **长时课堂稳态**：前台麦克风服务（Foreground Service）+ 部分 `WakeLock` 防熄屏中断；每句话实时写入 Room SQLite / IndexedDB / SQLite WAL 本地数据库，绝不丢失整堂课记录。
+- **v1.1.0 极简工作台与复盘升级（三端齐备）**：
+  - **极简工作台**：侧边抽屉 / 可折叠双栏布局与浮动控制坞，时间轴双语阅读流，支持深浅主题切换。
+  - **课程文件夹归档**：创建、重命名、折叠及安全删除文件夹（删除文件夹保留课堂记录）。
+  - **独立 AI 总结面板 + 纯离线 KaTeX**：内置 KaTeX 与数学字体，纯离线渲染 LaTeX 行内/块级公式，支持编辑重渲染与一键复制 LaTeX。
+  - **课内检索与行内术语查词**：支持单节课全文搜索与英文原文点状下划线术语点击释义。
+  - **后台 AI 自动命名与跨端备份**：下课后后台自动生成简洁课堂标题；支持三端互通的 `arcflow-backup` v2 JSON 本地备份与恢复（严格排除 API Key）。
 - **课后复盘与导出**：全文检索、重点星标/课堂笔记、一键生成课后 AI 总结与词汇表、导出分享 `.md` / `.srt` / `.txt`。
 - **暗室护眼模式**：默认低亮度 Classroom Cinema Dark 深色主题，字号可调，上课常亮。
 
@@ -23,9 +29,16 @@
 3. 首次打开进入 **「设置」** 填入你的 Deepgram API Key（可选填 DeepSeek / 通义千问 Key；留空自动走免 Key 行内术语保护直译）。
 4. **提示**：受 iOS 浏览器限制，网页版不支持锁屏/切后台录音，上课时请保持亮屏放在桌上（默认暗室深色模式更省电，已集成 `WakeLock` 防自动熄屏）。
 
+## 原生 iOS 客户端（SwiftUI · iOS 26 Liquid Glass）
+- 源码位于 `ios/ArcFlow.xcodeproj`，**零第三方依赖**，完整支持后台持续录音、Deepgram Nova-3/Nova-2 流式识别、双 LLM 容灾、课程文件夹、纯离线 KaTeX 公式总结、SQLite3 WAL 本地存储以及跨端 `arcflow-backup` v2 JSON 备份互通。
+- 在装有 Xcode 的 macOS 上可运行以下脚本，免签名团队一键打包 `ArcFlow-unsigned.ipa` 供侧载安装：
+  ```bash
+  bash ios/build_unsigned_ipa.sh
+  ```
+
 ## 安装方法（Android）
-1. 可直接从本仓库的 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases) 下载预编译的 `ArcFlow-v1.0.0-debug.apk`；或自行编译后获取：
-   `app/build/outputs/apk/debug/ArcFlow-v1.0.0-debug.apk`
+1. 可直接从本仓库的 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases) 下载预编译的 `ArcFlow-v1.1.0-debug.apk`；或自行编译后获取：
+   `app/build/outputs/apk/debug/ArcFlow-v1.1.0-debug.apk`
 2. 拷贝到 Android 手机（Android 8.0+）点击安装（如提示“未知来源应用”，允许安装即可）。
 
 ## 首次配置指南
