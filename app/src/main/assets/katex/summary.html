@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <link rel="stylesheet" href="./katex.min.css">
+  <script src="./katex.min.js"></script>
+  <script src="./markdown-math-webview.js"></script>
+  <style>
+    :root {
+      --bg: #18181A;
+      --card: #131314;
+      --surface-subtle: rgba(255, 255, 255, 0.04);
+      --surface-hover: rgba(255, 255, 255, 0.07);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #ECECEC;
+      --text-secondary: #A1A1AA;
+      --text-muted: #71717A;
+      --accent: #60A5FA;
+    }
+    body.theme-light {
+      --bg: #F8F8FA;
+      --card: #FFFFFF;
+      --surface-subtle: rgba(0, 0, 0, 0.03);
+      --surface-hover: rgba(0, 0, 0, 0.06);
+      --border: rgba(0, 0, 0, 0.08);
+      --border-strong: rgba(0, 0, 0, 0.14);
+      --text: #171717;
+      --text-secondary: #52525B;
+      --text-muted: #8E8E93;
+      --accent: #2563EB;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Noto Sans SC", system-ui, sans-serif;
+      font-size: 14.5px;
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+    }
+    #content {
+      padding: 16px 18px 40px;
+      word-break: break-word;
+    }
+    #content > :first-child { margin-top: 0; }
+    #content > :last-child { margin-bottom: 0; }
+    h1, h2, h3, h4 {
+      color: var(--text);
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      line-height: 1.4;
+      margin: 20px 0 10px;
+    }
+    h1 { font-size: 17.5px; }
+    h2 {
+      font-size: 15.5px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3 { font-size: 14.5px; }
+    h4 { font-size: 13.5px; color: var(--text-secondary); }
+    p { margin: 8px 0 12px; color: var(--text-secondary); }
+    strong { color: var(--text); font-weight: 600; }
+    ul, ol { margin: 8px 0 14px; padding-left: 20px; color: var(--text-secondary); }
+    li { margin: 5px 0; }
+    hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+    blockquote {
+      margin: 10px 0 14px;
+      padding: 6px 0 6px 12px;
+      border-left: 2.5px solid var(--accent);
+      color: var(--text-secondary);
+    }
+    code {
+      font-family: ui-monospace, "Roboto Mono", monospace;
+      font-size: 12.5px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+    pre.md-code, pre.math-fallback {
+      margin: 10px 0 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    pre.md-code code { background: transparent; padding: 0; }
+    .math-block {
+      margin: 12px 0 14px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      text-align: center;
+      position: relative;
+    }
+    .math-block:active {
+      border-color: var(--border-strong);
+      background: var(--surface-subtle);
+    }
+    .math-block .katex-display { margin: 0; }
+    .katex { font-size: 1.04em; color: var(--text); }
+    .math-inline { padding: 0 1px; }
+    .md-table-wrap {
+      margin: 12px 0 16px;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--card);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
+    th, td {
+      padding: 8px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      font-weight: 600;
+      color: var(--text);
+      background: var(--surface-subtle);
+      white-space: nowrap;
+    }
+    td { color: var(--text-secondary); }
+    tr:last-child td { border-bottom: none; }
+  </style>
+</head>
+<body class="theme-dark">
+  <article id="content"></article>
+  <script>
+    function decodeBase64Utf8(b64) {
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+
+    window.ArcFlowSummary = {
+      render: function (markdownBase64, isDark) {
+        document.body.className = isDark ? "theme-dark" : "theme-light";
+        var md = markdownBase64 ? decodeBase64Utf8(markdownBase64) : "";
+        var el = document.getElementById("content");
+        el.innerHTML = window.renderMarkdownWithMath(md);
+        el.querySelectorAll(".math-block").forEach(function (block) {
+          block.onclick = function () {
+            var tex = block.getAttribute("data-tex") || "";
+            if (tex && window.ArcFlowBridge && window.ArcFlowBridge.copyLatex) {
+              window.ArcFlowBridge.copyLatex(tex);
+            }
+          };
+        });
+      }
+    };
+  </script>
+</body>
+</html>

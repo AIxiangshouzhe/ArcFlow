@@ -13,6 +13,7 @@ data class LiveSessionState(
     val isStopping: Boolean = false,
     val isPaused: Boolean = false,
     val sessionId: Long? = null,
+    val folderId: Long? = null,
     val courseId: Long = 1L,
     val courseName: String = "",
     val elapsedSeconds: Long = 0L,
@@ -31,6 +32,13 @@ object SessionController {
 
     fun update(transform: (LiveSessionState) -> LiveSessionState) {
         _state.update(transform)
+    }
+
+    fun clearIdleSession() {
+        _state.update { current ->
+            if (current.isRunning || current.isStarting || current.isStopping) current
+            else LiveSessionState()
+        }
     }
 
     fun reset() {

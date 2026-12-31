@@ -38,15 +38,24 @@ data class TermEntity(
     val notes: String = ""
 )
 
+@Entity(tableName = "folders")
+data class FolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(defaultValue = "0") val collapsed: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 @Entity(
     tableName = "lecture_sessions",
-    indices = [Index("courseId"), Index("startedAt")]
+    indices = [Index("courseId"), Index("startedAt"), Index("folderId")]
 )
 data class LectureSessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val courseId: Long,
     val courseName: String,
     val title: String,
+    @ColumnInfo(defaultValue = "NULL") val folderId: Long? = null,
     val startedAt: Long = System.currentTimeMillis(),
     val endedAt: Long? = null,
     val durationSec: Long = 0,
