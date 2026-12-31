@@ -23,18 +23,38 @@
 - **课后复盘与导出**：全文检索、重点星标/课堂笔记、一键生成课后 AI 总结与词汇表、导出分享 `.md` / `.srt` / `.txt`。
 - **暗室护眼模式**：默认低亮度 Classroom Cinema Dark 深色主题，字号可调，上课常亮。
 
-## iPhone / iPad / 网页版（PWA · 免 Mac 免签名）
-1. 使用 iPhone Safari 打开：https://aixiangshouzhe.github.io/ArcFlow/
+## iPhone / iPad（苹果设备）安装与使用方法
+
+苹果设备提供两种使用方式，可按系统版本与使用习惯选择（两种方式均支持通过 **「设置 → 通用 → JSON 备份/恢复」** 与 Android / Web 无缝迁移课堂记录与术语库）：
+
+| 方式 | 适用系统 | 后台/锁屏录音 | 是否需要电脑/续签 |
+| :--- | :--- | :--- | :--- |
+| **方案 A：原生 iOS App（推荐）** | **iOS 26.0+** | **支持**（切笔记/锁屏不断流） | 需侧载安装（个人免费 Apple ID 每 7 天续签一次） |
+| **方案 B：Safari 网页版 PWA** | **不限版本** | 不支持（需保持亮屏） | **免电脑、免签名、永不过期** |
+
+### 方案 A：原生 iOS App（SwiftUI · Liquid Glass，支持后台录音）
+1. **下载安装包**：前往 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 下载 `ArcFlow-v1.1.0-unsigned.ipa`（直链：https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.0/ArcFlow-v1.1.0-unsigned.ipa）。
+2. **签名侧载安装（任选一种工具）**：
+   - **Sideloadly（Windows / macOS，上手最快）**：电脑安装 [Sideloadly](https://sideloadly.io/) → 数据线连接 iPhone → 拖入 `ArcFlow-v1.1.0-unsigned.ipa` → 填入 Apple ID 点击 **Start** 自动签名安装。
+   - **SideStore / AltStore（推荐长期使用）**：配置好 [SideStore](https://sidestore.io/)（支持手机端 Wi-Fi 自动续签）或 [AltStore](https://altstore.io/) → 在「My Apps」点击 `+` 导入 `.ipa` 安装。
+   - **爱思助手 / 巨魔（TrollStore）等**：同样支持直接导入未签名 `.ipa` 进行签名或免签安装。
+3. **首次打开前信任证书与开发者模式**：
+   - **信任证书**：前往 iPhone **「设置 → 通用 → VPN 与设备管理」**，点开你的 Apple ID 开发者描述文件并点击 **「信任」**。
+   - **开启开发者模式（若系统提示）**：前往 **「设置 → 隐私与安全性 → 开发者模式」** 打开开关并按提示重启。
+4. **配置与续签说明**：
+   - 打开「声弧」，进入 **「设置」** 填入 Deepgram API Key（可选填 DeepSeek / 通义千问 Key）并允许麦克风权限即可开始同传，支持锁屏或切换至课件/笔记 App 后台录音。
+   - 免费个人 Apple ID 签名有效期为 **7 天**，到期前在 SideStore 内一键续签或用 Sideloadly 重新覆盖安装即可（**本地课堂记录、文件夹与术语库不会丢失**）。
+5. **开发者自行编译（macOS + Xcode 26）**：
+   - 源码位于 `ios/ArcFlow.xcodeproj`（零第三方依赖），在 macOS 上可免签名团队一键打包：
+     ```bash
+     bash ios/build_unsigned_ipa.sh
+     ```
+
+### 方案 B：Safari 网页版（PWA · 免电脑免签名）
+1. 使用 iPhone / iPad **Safari** 打开：https://aixiangshouzhe.github.io/ArcFlow/
 2. 点击底部 **「分享」→「添加到主屏幕」**，即可像原生 App 一样全屏运行 **声弧**。
 3. 首次打开进入 **「设置」** 填入你的 Deepgram API Key（可选填 DeepSeek / 通义千问 Key；留空自动走免 Key 行内术语保护直译）。
-4. **提示**：受 iOS 浏览器限制，网页版不支持锁屏/切后台录音，上课时请保持亮屏放在桌上（默认暗室深色模式更省电，已集成 `WakeLock` 防自动熄屏）。
-
-## 原生 iOS 客户端（SwiftUI · iOS 26 Liquid Glass）
-- 源码位于 `ios/ArcFlow.xcodeproj`，**零第三方依赖**，完整支持后台持续录音、Deepgram Nova-3/Nova-2 流式识别、双 LLM 容灾、课程文件夹、纯离线 KaTeX 公式总结、SQLite3 WAL 本地存储以及跨端 `arcflow-backup` v2 JSON 备份互通。
-- 在装有 Xcode 的 macOS 上可运行以下脚本，免签名团队一键打包 `ArcFlow-unsigned.ipa` 供侧载安装：
-  ```bash
-  bash ios/build_unsigned_ipa.sh
-  ```
+4. **提示**：受 iOS 浏览器限制，网页版不支持锁屏或切后台录音，上课时请保持亮屏放在桌上（默认暗室深色模式更省电，已集成 `WakeLock` 防自动熄屏）。
 
 ## 安装方法（Android）
 1. 可直接从本仓库的 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases) 下载预编译的 `ArcFlow-v1.1.0-debug.apk`；或自行编译后获取：
