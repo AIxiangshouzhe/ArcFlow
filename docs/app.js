@@ -448,7 +448,7 @@ async function startLecture() {
       if (state.sessionId && state.elapsedSeconds % 5 === 0) {
         store.updateSession(state.sessionId, {
           durationSec: state.elapsedSeconds,
-          segmentCount: state.seqCounter,
+          segmentCount: state.segments.length,
         });
       }
     }, 1000);
@@ -1142,17 +1142,25 @@ function syncSettingsUi() {
   const radio = document.querySelector(`input[name="transMode"][value="${s.translationMode}"]`);
   if (radio) radio.checked = true;
 
+  const matchesNamed = LLM_PRESETS.some((p) => p.baseUrl && (s.llmBaseUrl || "").startsWith(p.baseUrl));
   const presetRow = $("llmPresetRow");
-  presetRow.innerHTML = LLM_PRESETS.map(
-    (p) =>
-      `<button class="chip ${p.baseUrl && s.llmBaseUrl.startsWith(p.baseUrl) ? "active" : ""}" data-preset="${p.id}">${p.name}</button>`
-  ).join("");
+  presetRow.innerHTML = LLM_PRESETS.map((p) => {
+    const isActive = (p.baseUrl && (s.llmBaseUrl || "").startsWith(p.baseUrl)) || (!p.baseUrl && !matchesNamed);
+    return `<button class="chip ${isActive ? "active" : ""}" data-preset="${p.id}">${p.name}</button>`;
+  }).join("");
   presetRow.querySelectorAll(".chip").forEach((btn) => {
     btn.onclick = () => {
       const p = LLM_PRESETS.find((x) => x.id === btn.dataset.preset);
-      if (p && p.baseUrl) {
+      if (!p) return;
+      if (p.baseUrl) {
         state.settings = saveSettings({ llmBaseUrl: p.baseUrl, llmModel: p.model });
         syncSettingsUi();
+      } else {
+        if (matchesNamed) {
+          state.settings = saveSettings({ llmBaseUrl: "https://" });
+          syncSettingsUi();
+        }
+        $("setLlmUrl").focus();
       }
     };
   });
@@ -1165,17 +1173,26 @@ function syncSettingsUi() {
   $("setBackupEnabled").checked = Boolean(s.backupLlmEnabled);
   $("backupLlmPanel").classList.toggle("hidden", !s.backupLlmEnabled);
   $("btnToggleBackupKey").innerHTML = $("setBackupKey").type === "password" ? ICONS.eye : ICONS.eyeOff;
+  const bkMatchesNamed = LLM_PRESETS.some((p) => p.baseUrl && (s.backupLlmBaseUrl || "").startsWith(p.baseUrl));
   const bkPresetRow = $("backupPresetRow");
-  bkPresetRow.innerHTML = LLM_PRESETS.map(
-    (p) =>
-      `<button class="chip ${p.baseUrl && (s.backupLlmBaseUrl || "").startsWith(p.baseUrl) ? "active" : ""}" data-bk-preset="${p.id}">${p.name}</button>`
-  ).join("");
+  bkPresetRow.innerHTML = LLM_PRESETS.map((p) => {
+    const isActive =
+      (p.baseUrl && (s.backupLlmBaseUrl || "").startsWith(p.baseUrl)) || (!p.baseUrl && !bkMatchesNamed);
+    return `<button class="chip ${isActive ? "active" : ""}" data-bk-preset="${p.id}">${p.name}</button>`;
+  }).join("");
   bkPresetRow.querySelectorAll(".chip").forEach((btn) => {
     btn.onclick = () => {
       const p = LLM_PRESETS.find((x) => x.id === btn.dataset.bkPreset);
-      if (p && p.baseUrl) {
+      if (!p) return;
+      if (p.baseUrl) {
         state.settings = saveSettings({ backupLlmBaseUrl: p.baseUrl, backupLlmModel: p.model });
         syncSettingsUi();
+      } else {
+        if (bkMatchesNamed) {
+          state.settings = saveSettings({ backupLlmBaseUrl: "https://" });
+          syncSettingsUi();
+        }
+        $("setBackupUrl").focus();
       }
     };
   });

@@ -242,18 +242,28 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 Spacer(Modifier.height(14.dp))
                 Text("主力 LLM 预设（OpenAI 兼容接口）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
+                val matchesNamedPreset = LLM_PRESETS.any {
+                    it.baseUrl.isNotEmpty() && llmBaseUrl.startsWith(it.baseUrl)
+                }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     LLM_PRESETS.forEach { preset ->
                         FilterChip(
-                            selected = preset.baseUrl.isNotEmpty() && llmBaseUrl.startsWith(preset.baseUrl),
+                            selected = if (preset.baseUrl.isNotEmpty()) {
+                                llmBaseUrl.startsWith(preset.baseUrl)
+                            } else {
+                                !matchesNamedPreset
+                            },
                             onClick = {
                                 if (preset.baseUrl.isNotEmpty()) {
                                     llmBaseUrl = preset.baseUrl
                                     llmModel = preset.model
                                     viewModel.updateTranslation(baseUrl = preset.baseUrl, model = preset.model)
+                                } else if (matchesNamedPreset) {
+                                    llmBaseUrl = "https://"
+                                    viewModel.updateTranslation(baseUrl = "https://")
                                 }
                             },
                             label = { Text(preset.name) }
@@ -346,18 +356,28 @@ fun SettingsScreen(viewModel: MainViewModel) {
 
                 AnimatedVisibility(visible = settings.backupLlmEnabled) {
                     Column(modifier = Modifier.padding(top = 10.dp)) {
+                        val bkMatchesNamedPreset = LLM_PRESETS.any {
+                            it.baseUrl.isNotEmpty() && bkBaseUrl.startsWith(it.baseUrl)
+                        }
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             LLM_PRESETS.forEach { preset ->
                                 FilterChip(
-                                    selected = preset.baseUrl.isNotEmpty() && bkBaseUrl.startsWith(preset.baseUrl),
+                                    selected = if (preset.baseUrl.isNotEmpty()) {
+                                        bkBaseUrl.startsWith(preset.baseUrl)
+                                    } else {
+                                        !bkMatchesNamedPreset
+                                    },
                                     onClick = {
                                         if (preset.baseUrl.isNotEmpty()) {
                                             bkBaseUrl = preset.baseUrl
                                             bkModel = preset.model
                                             viewModel.updateBackupTranslation(baseUrl = preset.baseUrl, model = preset.model)
+                                        } else if (bkMatchesNamedPreset) {
+                                            bkBaseUrl = "https://"
+                                            viewModel.updateBackupTranslation(baseUrl = "https://")
                                         }
                                     },
                                     label = { Text(preset.name) }

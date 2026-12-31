@@ -31,6 +31,7 @@ import com.shishifanyi.classroom.data.prefs.AppSettings
 import com.shishifanyi.classroom.export.LectureExporter
 import com.shishifanyi.classroom.translation.BilingualTurn
 import com.shishifanyi.classroom.translation.GlossaryMatcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -47,6 +48,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class LectureTranslationService : LifecycleService() {
 
@@ -77,7 +79,7 @@ class LectureTranslationService : LifecycleService() {
     private var currentSettings: AppSettings = AppSettings()
     private var sessionStartMs: Long = 0L
     private var elapsedSeconds: Long = 0L
-    private var seqCounter: Int = 0
+    private val seqCounter = AtomicInteger(0)
     private val recentTurns = ArrayDeque<BilingualTurn>()
     private val turnsMutex = Mutex()
     private val dbMutex = Mutex()
@@ -124,9 +126,6 @@ class LectureTranslationService : LifecycleService() {
                             statusMessage = "请先在「设置」中填写 Deepgram API Key"
                         )
                     }
-                    releaseWakeLock()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
                     return@launch
                 }
 
@@ -148,7 +147,7 @@ class LectureTranslationService : LifecycleService() {
 
                 sessionStartMs = System.currentTimeMillis()
                 elapsedSeconds = 0L
-                seqCounter = 0
+                seqCounter.set(0)
                 socketBaseOffsetMs = 0L
                 lastUtteranceOffsetMs = 0L
                 isStopping.set(false)
@@ -249,9 +248,25 @@ class LectureTranslationService : LifecycleService() {
 
                 startTimerLoop()
                 startCaptureLoop()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                SessionController.update {
+                    it.copy(
+                        isRunning = false,
+                        isStarting = false,
+                        asrState = AsrConnectionState.ERROR,
+                        statusMessage = "启动失败：${t.message ?: t.javaClass.simpleName}"
+                    )
+                }
             } finally {
                 isStarting.set(false)
                 SessionController.update { it.copy(isStarting = false) }
+                if (!SessionController.state.value.isRunning) {
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }
     }
@@ -290,18 +305,19 @@ class LectureTranslationService : LifecycleService() {
                 if (!capturer.isPaused) {
                     elapsedSeconds++
                     SessionController.update { it.copy(elapsedSeconds = elapsedSeconds) }
+                    val count = seqCounter.get()
                     val sid = currentSessionId
                     if (sid != null && elapsedSeconds % 5L == 0L) {
                         app.database.lectureSessionDao().updateProgress(
                             id = sid,
                             endedAt = null,
                             durationSec = elapsedSeconds,
-                            segmentCount = seqCounter
+                            segmentCount = count
                         )
                     }
                     val asrLabel = SessionController.state.value.asrState.label
                     updateNotification(
-                        "$asrLabel · ${LectureExporter.formatDuration(elapsedSeconds)} · $seqCounter 句",
+                        "$asrLabel · ${LectureExporter.formatDuration(elapsedSeconds)} · $count 句",
                         isPaused = false
                     )
                 }
@@ -355,16 +371,16 @@ class LectureTranslationService : LifecycleService() {
         val courseName = currentCourseName
         val glossary = currentGlossary
         val settingsSnapshot = currentSettings
+        val seq = seqCounter.incrementAndGet()
         val job = app.applicationScope.launch {
             val matchResult = GlossaryMatcher.match(utterance.text, glossary)
             val matchedJson = GlossaryMatcher.encodeMatchedTerms(matchResult.matchedTerms)
 
             val segId = dbMutex.withLock {
-                seqCounter++
                 val id = app.database.transcriptSegmentDao().insert(
                     TranscriptSegmentEntity(
                         sessionId = sessionId,
-                        seqIndex = seqCounter,
+                        seqIndex = seq,
                         startOffsetMs = utterance.startOffsetMs,
                         englishText = utterance.text,
                         chineseText = "翻译中…",
@@ -376,7 +392,7 @@ class LectureTranslationService : LifecycleService() {
                     id = sessionId,
                     endedAt = null,
                     durationSec = elapsedSeconds,
-                    segmentCount = seqCounter
+                    segmentCount = seqCounter.get()
                 )
                 id
             }
@@ -468,7 +484,7 @@ class LectureTranslationService : LifecycleService() {
                     )
                     count
                 } else {
-                    seqCounter
+                    seqCounter.get()
                 }
 
                 settingsJob?.cancel()

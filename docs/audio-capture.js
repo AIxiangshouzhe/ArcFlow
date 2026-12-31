@@ -33,8 +33,13 @@ export class BrowserAudioCapturer {
     this.running = false;
 
     this._onVisibility = () => {
-      if (document.visibilityState === "visible" && this.running && this._wantWakeLock) {
-        this._acquireWakeLock();
+      if (document.visibilityState === "visible" && this.running) {
+        if (this.audioCtx && this.audioCtx.state !== "running") {
+          this.audioCtx.resume().catch(() => {});
+        }
+        if (this._wantWakeLock) {
+          this._acquireWakeLock();
+        }
       }
     };
     this._wantWakeLock = true;
@@ -107,6 +112,13 @@ export class BrowserAudioCapturer {
           channelCount: 1,
         },
         video: false,
+      });
+      this.stream.getAudioTracks().forEach((track) => {
+        track.onended = () => {
+          if (this.running) {
+            this.onError?.("麦克风采集被系统中断，请点击结束保存后重新开始");
+          }
+        };
       });
     } catch (err) {
       await this.stop();
@@ -289,6 +301,7 @@ export class BrowserAudioCapturer {
     }
     if (this.stream) {
       this.stream.getTracks().forEach((t) => {
+        t.onended = null;
         try { t.stop(); } catch {}
       });
       this.stream = null;

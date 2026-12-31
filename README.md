@@ -20,7 +20,7 @@
 ## iPhone / iPad / 网页版（PWA · 免 Mac 免签名）
 1. 使用 iPhone Safari 打开：https://aixiangshouzhe.github.io/ArcFlow/
 2. 点击底部 **「分享」→「添加到主屏幕」**，即可像原生 App 一样全屏运行 **声弧**。
-3. 首次打开进入 **「设置」** 填入你的 Deepgram API Key（可选填 DeepSeek / 通义千问 Key；留空自动走免费直译 + 术语后注释）。
+3. 首次打开进入 **「设置」** 填入你的 Deepgram API Key（可选填 DeepSeek / 通义千问 Key；留空自动走免 Key 行内术语保护直译）。
 4. **提示**：受 iOS 浏览器限制，网页版不支持锁屏/切后台录音，上课时请保持亮屏放在桌上（默认暗室深色模式更省电，已集成 `WakeLock` 防自动熄屏）。
 
 ## 安装方法（Android）
