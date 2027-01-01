@@ -1,4 +1,5 @@
 import Compression
+import Security
 import XCTest
 @testable import ArcFlow
 
@@ -368,5 +369,132 @@ final class ArcFlowCoreTests: XCTestCase {
         u16(0); u16(0); u16(0xFFFF); u16(0xFFFF)
         u32(0); u32(0xFFFF_FFFF); u16(0)
         XCTAssertThrowsError(try SlideDocumentExtractor.extract(data: zip64, fileName: "overflow.pptx"))
+    }
+
+    func testSettingsStoreKeychainFallbackAndLegacyMigration() throws {
+        final class MockKeychain: KeychainBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [String: Data] = [:]
+            var forcedError: OSStatus? = nil
+
+            func read(service: String, account: String) -> KeychainReadStatus {
+                lock.withLock {
+                    if let err = forcedError { return .unavailable(err) }
+                    if let data = items["\(service)::\(account)"] { return .found(data) }
+                    return .notFound
+                }
+            }
+
+            func write(_ data: Data, service: String, account: String) -> OSStatus {
+                lock.withLock {
+                    if let err = forcedError { return err }
+                    items["\(service)::\(account)"] = data
+                    return errSecSuccess
+                }
+            }
+
+            func delete(service: String, account: String) -> OSStatus {
+                lock.withLock {
+                    if let err = forcedError { return err }
+                    items.removeValue(forKey: "\(service)::\(account)")
+                    return errSecSuccess
+                }
+            }
+
+            var itemCount: Int { lock.withLock { items.count } }
+        }
+
+        let suiteName = "ArcFlowSettingsStoreTest.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fallbackURL = tempDir.appendingPathComponent("Secrets", isDirectory: true).appendingPathComponent("secrets_v1.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Keychain happy path: API keys never written to UserDefaults
+        let keychain = MockKeychain()
+        var s = AppSettings()
+        s.deepgramApiKey = "dg-secret-123"
+        s.llmApiKey = "llm-secret-456"
+        s.backupLlmApiKey = "backup-secret-789"
+        s.fontSizePx = 19
+
+        XCTAssertTrue(SettingsStore.save(s, defaults: defaults, keychain: keychain, fallbackFileURL: fallbackURL))
+        XCTAssertEqual(keychain.itemCount, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fallbackURL.path))
+
+        let rawDefaultsJson = String(data: try XCTUnwrap(defaults.data(forKey: "arcflow_settings_v1")), encoding: .utf8) ?? ""
+        XCTAssertFalse(rawDefaultsJson.contains("dg-secret-123"))
+        XCTAssertFalse(rawDefaultsJson.contains("llm-secret-456"))
+        XCTAssertFalse(rawDefaultsJson.contains("backup-secret-789"))
+        XCTAssertFalse(rawDefaultsJson.contains("deepgramApiKey"))
+
+        let loaded = SettingsStore.load(defaults: defaults, keychain: keychain, fallbackFileURL: fallbackURL)
+        XCTAssertEqual(loaded.deepgramApiKey, "dg-secret-123")
+        XCTAssertEqual(loaded.llmApiKey, "llm-secret-456")
+        XCTAssertEqual(loaded.backupLlmApiKey, "backup-secret-789")
+        XCTAssertEqual(loaded.fontSizePx, 19)
+
+        // 2. Keychain entitlement failure (-34018): falls back to excluded-from-backup file
+        let failingKeychain = MockKeychain()
+        failingKeychain.forcedError = errSecMissingEntitlement
+        XCTAssertTrue(SettingsStore.save(s, defaults: defaults, keychain: failingKeychain, fallbackFileURL: fallbackURL))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fallbackURL.path))
+
+        let resourceValues = try fallbackURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(resourceValues.isExcludedFromBackup, true)
+
+        let loadedFromFallback = SettingsStore.load(defaults: defaults, keychain: failingKeychain, fallbackFileURL: fallbackURL)
+        XCTAssertEqual(loadedFromFallback.deepgramApiKey, "dg-secret-123")
+        XCTAssertEqual(loadedFromFallback.llmApiKey, "llm-secret-456")
+        XCTAssertEqual(loadedFromFallback.backupLlmApiKey, "backup-secret-789")
+
+        // 3. When Keychain becomes available again, fallback secrets promote to Keychain & file is removed
+        let freshKeychain = MockKeychain()
+        let promoted = SettingsStore.load(defaults: defaults, keychain: freshKeychain, fallbackFileURL: fallbackURL)
+        XCTAssertEqual(promoted.deepgramApiKey, "dg-secret-123")
+        XCTAssertEqual(freshKeychain.itemCount, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fallbackURL.path))
+
+        // 4. Legacy UserDefaults migration: moves plaintext keys out and scrubs UserDefaults
+        var legacy = AppSettings()
+        legacy.deepgramApiKey = "legacy-dg-key"
+        legacy.llmApiKey = "legacy-llm-key"
+        legacy.backupLlmApiKey = "legacy-backup-key"
+        legacy.darkMode = false
+        defaults.set(try JSONEncoder().encode(legacy), forKey: "arcflow_settings_v1")
+
+        let migratedKeychain = MockKeychain()
+        let migrated = SettingsStore.load(defaults: defaults, keychain: migratedKeychain, fallbackFileURL: fallbackURL)
+        XCTAssertEqual(migrated.deepgramApiKey, "legacy-dg-key")
+        XCTAssertEqual(migrated.llmApiKey, "legacy-llm-key")
+        XCTAssertEqual(migrated.backupLlmApiKey, "legacy-backup-key")
+        XCTAssertEqual(migrated.darkMode, false)
+        XCTAssertEqual(migratedKeychain.itemCount, 1)
+
+        let scrubbedJson = String(data: try XCTUnwrap(defaults.data(forKey: "arcflow_settings_v1")), encoding: .utf8) ?? ""
+        XCTAssertFalse(scrubbedJson.contains("legacy-dg-key"))
+        XCTAssertFalse(scrubbedJson.contains("legacy-llm-key"))
+        XCTAssertFalse(scrubbedJson.contains("legacy-backup-key"))
+
+        // 5. Legacy migration safety: if both Keychain and fallback fail, legacy UserDefaults is NOT scrubbed
+        defaults.set(try JSONEncoder().encode(legacy), forKey: "arcflow_settings_v1")
+        let brokenKeychain = MockKeychain()
+        brokenKeychain.forcedError = errSecMissingEntitlement
+        let preserved = SettingsStore.load(defaults: defaults, keychain: brokenKeychain, fallbackFileURL: nil)
+        XCTAssertEqual(preserved.deepgramApiKey, "legacy-dg-key")
+        let stillIntactJson = String(data: try XCTUnwrap(defaults.data(forKey: "arcflow_settings_v1")), encoding: .utf8) ?? ""
+        XCTAssertTrue(stillIntactJson.contains("legacy-dg-key"))
+
+        // 6. Clearing all keys removes items from both Keychain and fallback storage
+        var cleared = migrated
+        cleared.deepgramApiKey = ""
+        cleared.llmApiKey = ""
+        cleared.backupLlmApiKey = ""
+        XCTAssertTrue(SettingsStore.save(cleared, defaults: defaults, keychain: migratedKeychain, fallbackFileURL: fallbackURL))
+        XCTAssertEqual(migratedKeychain.itemCount, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fallbackURL.path))
     }
 }
