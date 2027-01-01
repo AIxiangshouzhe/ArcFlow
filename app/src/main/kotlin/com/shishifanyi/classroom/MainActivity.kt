@@ -187,7 +187,8 @@ private fun ArcFlowWorkspaceRoot(viewModel: MainViewModel) {
                         viewModel = viewModel,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onBackToLive = { destination = WorkspaceDestination.Live },
-                        onOpenSettings = { pane -> openSettings(pane) }
+                        onOpenSettings = { pane -> openSettings(pane) },
+                        overlaysActive = drawerState.isOpen || settingsOpen
                     )
                 }
             }

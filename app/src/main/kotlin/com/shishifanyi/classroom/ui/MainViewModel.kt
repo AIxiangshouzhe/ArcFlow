@@ -167,12 +167,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _polishingProgress = MutableStateFlow<String?>(null)
     val polishingProgress: StateFlow<String?> = _polishingProgress.asStateFlow()
+    private val _polishingSessionId = MutableStateFlow<Long?>(null)
+    val polishingSessionId: StateFlow<Long?> = _polishingSessionId.asStateFlow()
 
     private val _extractingTerms = MutableStateFlow(false)
     val extractingTerms: StateFlow<Boolean> = _extractingTerms.asStateFlow()
 
     private val _summaryGenerating = MutableStateFlow(false)
     val summaryGenerating: StateFlow<Boolean> = _summaryGenerating.asStateFlow()
+    private val _summaryGeneratingSessionId = MutableStateFlow<Long?>(null)
+    val summaryGeneratingSessionId: StateFlow<Long?> = _summaryGeneratingSessionId.asStateFlow()
 
     private val _aiTitlingSessionId = MutableStateFlow<Long?>(null)
     val aiTitlingSessionId: StateFlow<Long?> = _aiTitlingSessionId.asStateFlow()
@@ -334,6 +338,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         db.transcriptSegmentDao().getBySession(sessionId)
 
     fun manualAiTitleSession(session: LectureSessionEntity) {
+        if (_aiTitlingSessionId.value != null) {
+            _toastMessage.value = "已有标题生成任务进行中"
+            return
+        }
         if (!settings.value.hasAnyLlmKey()) {
             _toastMessage.value = "请先在「设置」中配置 LLM API Key"
             return
@@ -385,10 +393,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importBackupJson(rawJson: String, onSuccess: ((BackupStats) -> Unit)? = null) {
-        if (liveState.value.isRunning) {
+        if (liveState.value.isRunning || liveState.value.isStarting || liveState.value.isStopping) {
             _toastMessage.value = "请先结束当前录制再导入备份"
             return
         }
+        if (_backupBusy.value) return
         viewModelScope.launch {
             _backupBusy.value = true
             try {
@@ -466,11 +475,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 total = targets.size
+                _polishingSessionId.value = session.id
                 val glossary = buildCourseGlossary(session.courseId)
                 val polishSettings = s.copy(translationMode = TranslationMode.LLM_ONLY)
                 val updatedMap = allSegs.associateBy { it.id }.toMutableMap()
 
-                targets.forEachIndexed { i, seg ->
+                for ((i, seg) in targets.withIndex()) {
+                    if (db.lectureSessionDao().getById(session.id) == null) break
                     _polishingProgress.value = "${i + 1}/${targets.size}"
                     val pos = allSegs.indexOfFirst { it.id == seg.id }
                     val ctx = if (pos > 0) {
@@ -507,6 +518,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _toastMessage.value = "已精译 $succeeded/$total 句"
             } finally {
                 _polishingProgress.value = null
+                _polishingSessionId.value = null
             }
         }
     }
@@ -570,23 +582,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addOrUpdateTerm(term: TermEntity) {
+        val cleanEn = term.englishTerm.trim()
+        val cleanZh = term.chineseTranslation.trim()
+        if (cleanEn.isEmpty() || cleanZh.isEmpty()) return
         viewModelScope.launch {
             if (term.id == 0L) {
-                db.termDao().insert(
+                val insertedId = db.termDao().insert(
                     term.copy(
-                        englishTerm = term.englishTerm.trim(),
-                        chineseTranslation = term.chineseTranslation.trim()
+                        englishTerm = cleanEn,
+                        chineseTranslation = cleanZh
                     )
                 )
+                _toastMessage.value = if (insertedId == -1L) {
+                    "该课程已存在相同术语：$cleanEn"
+                } else {
+                    "已保存 $cleanEn"
+                }
             } else {
-                db.termDao().update(
-                    term.copy(
-                        englishTerm = term.englishTerm.trim(),
-                        chineseTranslation = term.chineseTranslation.trim()
+                try {
+                    db.termDao().update(
+                        term.copy(
+                            englishTerm = cleanEn,
+                            chineseTranslation = cleanZh
+                        )
                     )
-                )
+                    _toastMessage.value = "已保存 $cleanEn"
+                } catch (_: android.database.sqlite.SQLiteConstraintException) {
+                    _toastMessage.value = "该课程已存在相同英文术语：$cleanEn"
+                }
             }
-            _toastMessage.value = "已保存 ${term.englishTerm.trim()}"
         }
     }
 
@@ -678,6 +702,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteSession(sessionId: Long) {
+        val live = liveState.value
+        if (live.sessionId == sessionId && (live.isRunning || live.isStarting || live.isStopping)) {
+            _toastMessage.value = "请先结束当前录制再删除"
+            return
+        }
         viewModelScope.launch {
             db.lectureSessionDao().deleteById(sessionId)
             if (liveState.value.sessionId == sessionId && !liveState.value.isRunning) {
@@ -688,8 +717,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun generateSummary(session: LectureSessionEntity, segments: List<TranscriptSegmentEntity>) {
+        if (_summaryGenerating.value) {
+            _toastMessage.value = "已有总结正在生成中，请稍候"
+            return
+        }
         viewModelScope.launch {
             _summaryGenerating.value = true
+            _summaryGeneratingSessionId.value = session.id
             val res = try {
                 runWithLlmFailover { baseUrl, apiKey, model ->
                     app.translationCoordinator.llmTranslator.generateLectureSummary(
@@ -703,11 +737,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 _summaryGenerating.value = false
+                _summaryGeneratingSessionId.value = null
             }
             res.fold(
                 onSuccess = { md ->
-                    db.lectureSessionDao().updateSummary(session.id, md)
-                    _toastMessage.value = "AI 总结已生成"
+                    if (db.lectureSessionDao().getById(session.id) != null) {
+                        db.lectureSessionDao().updateSummary(session.id, md)
+                        _toastMessage.value = "AI 总结已生成"
+                    }
                 },
                 onFailure = { err ->
                     _toastMessage.value = "生成失败：${err.message}"

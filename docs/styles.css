@@ -174,8 +174,9 @@ body.sidebar-collapsed .sidebar {
 }
 
 .sidebar-top {
-  height: var(--topbar-h);
-  padding: 0 10px 0 12px;
+  box-sizing: border-box;
+  height: calc(var(--topbar-h) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 10px 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -704,8 +705,9 @@ body.theme-light .context-menu {
 }
 
 .topbar {
-  height: var(--topbar-h);
-  padding: 0 16px;
+  box-sizing: border-box;
+  height: calc(var(--topbar-h) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 16px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2930,7 +2932,9 @@ body.theme-light .modal {
 
   .input,
   .textarea,
-  .mono-input {
+  .mono-input,
+  .sidebar-search,
+  .find-input {
     font-size: 16px;
   }
 }

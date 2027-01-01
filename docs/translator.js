@@ -16,6 +16,40 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
+function validateChatBaseUrl(baseUrl) {
+  const cleaned = (baseUrl || "").trim().replace(/\/+$/, "");
+  if (!cleaned) throw new Error("未配置 LLM Base URL");
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error("LLM Base URL 格式无效");
+  }
+  if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.host) {
+    throw new Error("LLM Base URL 需以 https:// 或 http:// 开头并包含有效域名");
+  }
+  return cleaned;
+}
+
+function safeTruncatePreservingTokens(text, maxLen = 480) {
+  if (text.length <= maxLen) return text;
+  let cut = maxLen;
+  // Avoid cutting inside an ARCX<n>X placeholder token
+  const tokenRe = /ARCX\d+X/gi;
+  let m;
+  while ((m = tokenRe.exec(text)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (start < cut && end > cut) {
+      cut = start;
+      break;
+    }
+  }
+  const lastSpace = text.lastIndexOf(" ", cut);
+  if (lastSpace > maxLen * 0.6) cut = lastSpace;
+  return text.slice(0, cut).trim();
+}
+
 async function callChatCompletion({
   baseUrl,
   apiKey,
@@ -25,7 +59,7 @@ async function callChatCompletion({
   temperature = 0.2,
   timeoutMs = 12000,
 }) {
-  const endpoint = `${(baseUrl || "").trim().replace(/\/+$/, "")}/chat/completions`;
+  const endpoint = `${validateChatBaseUrl(baseUrl)}/chat/completions`;
   const resp = await fetchWithTimeout(
     endpoint,
     {
@@ -112,7 +146,7 @@ export async function translateWithLlm({
 export async function translateWithFreeShielded(englishText, matchedTerms) {
   const shielded = shieldTerms(englishText, matchedTerms);
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
-    shielded.maskedText.slice(0, 480)
+    safeTruncatePreservingTokens(shielded.maskedText, 480)
   )}&langpair=en|zh-CN`;
   const resp = await fetchWithTimeout(url, { method: "GET" }, 10000);
   if (!resp.ok) throw new Error(`免费翻译接口异常 (HTTP ${resp.status})`);

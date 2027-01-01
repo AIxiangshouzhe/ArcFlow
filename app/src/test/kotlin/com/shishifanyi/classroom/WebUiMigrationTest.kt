@@ -154,4 +154,38 @@ class WebUiMigrationTest {
         assertEquals(3, hits.size)
         assertEquals(listOf("en", "zh", "note"), hits.map { it.field })
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun backupRejectsUnsupportedVersion() {
+        BackupManager.parseAndValidate("""{"schema":"arcflow-backup","version":99,"data":{"courses":[{"id":1,"name":"EE"}]}}""")
+    }
+
+    @Test
+    fun backupAcceptsExplicitNullDefaultsWithCoerceInputValues() {
+        val raw = """
+            {
+              "schema": "arcflow-backup",
+              "version": 2,
+              "data": {
+                "courses": [{"id": 1, "name": "Power Electronics", "domain": null}],
+                "terms": [{"id": 1, "courseId": 1, "englishTerm": "FOC", "chineseTranslation": "磁场定向控制", "notes": null}],
+                "folders": [{"id": 2, "name": "   "}],
+                "sessions": [{"id": 3, "courseId": 1, "courseName": "Power Electronics", "title": "L1", "folderId": 2, "summaryMarkdown": null}],
+                "segments": []
+              }
+            }
+        """.trimIndent()
+        val parsed = BackupManager.parseAndValidate(raw)
+        assertEquals(1, parsed.data.courses.size)
+        assertEquals("", parsed.data.terms.first().notes)
+        assertEquals("", parsed.data.sessions.first().summaryMarkdown)
+    }
+
+    @Test
+    fun safeTruncateNeverSplitsArcxPlaceholder() {
+        val prefix = "a".repeat(477)
+        val input = "$prefix ARCX123X trailing text"
+        val out = com.shishifanyi.classroom.translation.FreeInlineTranslator.safeTruncatePreservingTokens(input, 480)
+        assertFalse("Should not slice mid-ARCX token: $out", out.contains("ARCX1") && !out.contains("ARCX123X"))
+    }
 }

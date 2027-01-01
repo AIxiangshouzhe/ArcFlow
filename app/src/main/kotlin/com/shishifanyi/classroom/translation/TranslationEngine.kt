@@ -58,7 +58,10 @@ class OpenAiCompatibleTranslator {
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun translate(
@@ -342,8 +345,9 @@ class FreeInlineTranslator {
         withContext(Dispatchers.IO) {
             runCatching {
                 val shielded = GlossaryMatcher.shieldTerms(englishText, glossary)
+                val safeQuery = safeTruncatePreservingTokens(shielded.maskedText, 480)
                 val url = "https://api.mymemory.translated.net/get".toHttpUrl().newBuilder()
-                    .addQueryParameter("q", shielded.maskedText.take(480))
+                    .addQueryParameter("q", safeQuery)
                     .addQueryParameter("langpair", "en|zh-CN")
                     .build()
 
@@ -362,6 +366,23 @@ class FreeInlineTranslator {
     companion object {
         private val sharedJson = Json { ignoreUnknownKeys = true }
         private val SOFT_ERROR_PREFIX = Regex("^(MYMEMORY WARNING|INVALID )", RegexOption.IGNORE_CASE)
+        private val TOKEN_REGEX = Regex("ARCX\\d+X", RegexOption.IGNORE_CASE)
+
+        fun safeTruncatePreservingTokens(text: String, maxLen: Int = 480): String {
+            if (text.length <= maxLen) return text
+            var cut = maxLen
+            for (m in TOKEN_REGEX.findAll(text)) {
+                val start = m.range.first
+                val end = m.range.last + 1
+                if (start < cut && end > cut) {
+                    cut = start
+                    break
+                }
+            }
+            val lastSpace = text.lastIndexOf(' ', cut)
+            if (lastSpace > (maxLen * 0.6).toInt()) cut = lastSpace
+            return text.substring(0, cut).trim()
+        }
 
         fun extractValidMyMemoryTranslation(rawJson: String): String {
             val root = sharedJson.parseToJsonElement(rawJson).jsonObject

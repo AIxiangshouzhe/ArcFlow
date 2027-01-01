@@ -41,9 +41,21 @@ public final class AudioCaptureService: @unchecked Sendable {
     private var ringFilled = false
 
     private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
+    private var configChangeObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
 
-    public var onFrame: ((_ pcmData: Data?, _ rms: Float) -> Void)?
-    public var onError: ((_ message: String) -> Void)?
+    private var _onFrame: (@Sendable (_ pcmData: Data?, _ rms: Float) -> Void)?
+    private var _onError: (@Sendable (_ message: String) -> Void)?
+
+    public var onFrame: (@Sendable (_ pcmData: Data?, _ rms: Float) -> Void)? {
+        get { lock.withLock { _onFrame } }
+        set { lock.withLock { _onFrame = newValue } }
+    }
+    public var onError: (@Sendable (_ message: String) -> Void)? {
+        get { lock.withLock { _onError } }
+        set { lock.withLock { _onError = newValue } }
+    }
 
     public var isPaused: Bool {
         get { lock.withLock { _isPaused } }
@@ -84,10 +96,9 @@ public final class AudioCaptureService: @unchecked Sendable {
 
         let session = AVAudioSession.sharedInstance()
         do {
-            let mode: AVAudioSession.Mode = agcEnabled ? .measurement : .measurement
             try session.setCategory(
                 .playAndRecord,
-                mode: mode,
+                mode: .measurement,
                 options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
             )
             try session.setPreferredSampleRate(Self.targetSampleRate)
@@ -96,6 +107,8 @@ public final class AudioCaptureService: @unchecked Sendable {
         } catch {
             throw AudioCaptureError.engineSetupFailed(error.localizedDescription)
         }
+
+        removeObservers()
 
         let newEngine = AVAudioEngine()
         let inputNode = newEngine.inputNode
@@ -118,7 +131,7 @@ public final class AudioCaptureService: @unchecked Sendable {
 
         let tapBufferSize: AVAudioFrameCount = 1024
         inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: hwFormat) { [weak self] buffer, _ in
-            self?.processInputBuffer(buffer, inputSampleRate: hwFormat.sampleRate)
+            self?.processInputBuffer(buffer, inputSampleRate: buffer.format.sampleRate)
         }
 
         newEngine.prepare()
@@ -136,15 +149,43 @@ public final class AudioCaptureService: @unchecked Sendable {
         ) { [weak self] note in
             self?.handleInterruption(note)
         }
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] note in
+            self?.handleRouteChange(note)
+        }
+        configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: newEngine,
+            queue: nil
+        ) { [weak self] _ in
+            self?.reconfigureAndRestartEngine()
+        }
+        mediaResetObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] _ in
+            self?.reconfigureAndRestartEngine()
+        }
+    }
+
+    private func removeObservers() {
+        let nc = NotificationCenter.default
+        if let obs = interruptionObserver { nc.removeObserver(obs); interruptionObserver = nil }
+        if let obs = routeChangeObserver { nc.removeObserver(obs); routeChangeObserver = nil }
+        if let obs = configChangeObserver { nc.removeObserver(obs); configChangeObserver = nil }
+        if let obs = mediaResetObserver { nc.removeObserver(obs); mediaResetObserver = nil }
     }
 
     public func stop() {
-        if let obs = interruptionObserver {
-            NotificationCenter.default.removeObserver(obs)
-            interruptionObserver = nil
-        }
+        removeObservers()
         let eng = lock.withLock { () -> AVAudioEngine? in
             isRunning = false
+            _onFrame = nil
+            _onError = nil
             pendingSamples.removeAll()
             resamplePos = 0
             prevSample = 0
@@ -215,21 +256,58 @@ public final class AudioCaptureService: @unchecked Sendable {
               let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
         switch type {
         case .began:
-            break
+            let cb = lock.withLock { _onFrame }
+            cb?(nil, 0)
         case .ended:
-            let shouldResume = lock.withLock { isRunning }
-            guard shouldResume else { return }
-            try? AVAudioSession.sharedInstance().setActive(true)
-            let eng = lock.withLock { engine }
-            if let eng, !eng.isRunning {
-                do {
-                    try eng.start()
-                } catch {
-                    onError?("音频中断后恢复失败：\(error.localizedDescription)")
-                }
+            let shouldContinue = lock.withLock { isRunning }
+            guard shouldContinue else { return }
+            let optsRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let opts = AVAudioSession.InterruptionOptions(rawValue: optsRaw)
+            if opts.contains(.shouldResume) {
+                reconfigureAndRestartEngine()
             }
         @unknown default:
             break
+        }
+    }
+
+    private func handleRouteChange(_ note: Notification) {
+        guard let info = note.userInfo,
+              let reasonRaw = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
+        switch reason {
+        case .newDeviceAvailable, .oldDeviceUnavailable, .categoryChange, .override:
+            reconfigureAndRestartEngine()
+        default:
+            break
+        }
+    }
+
+    private func reconfigureAndRestartEngine() {
+        let eng = lock.withLock { isRunning ? engine : nil }
+        guard let eng else { return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+            let inputNode = eng.inputNode
+            inputNode.removeTap(onBus: 0)
+            let hwFormat = inputNode.outputFormat(forBus: 0)
+            guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else { return }
+            lock.withLock {
+                pendingSamples.removeAll(keepingCapacity: true)
+                resamplePos = 0
+                prevSample = 0
+                hasPrevSample = false
+            }
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
+                self?.processInputBuffer(buffer, inputSampleRate: buffer.format.sampleRate)
+            }
+            eng.prepare()
+            if !eng.isRunning {
+                try eng.start()
+            }
+        } catch {
+            let errCb = lock.withLock { _onError }
+            errCb?("音频路由切换后恢复失败：\(error.localizedDescription)")
         }
     }
 
@@ -288,12 +366,13 @@ public final class AudioCaptureService: @unchecked Sendable {
             }
         }
 
+        let frameCb = lock.withLock { _onFrame }
         if pausedTick {
-            onFrame?(nil, 0)
+            frameCb?(nil, 0)
             return
         }
         for (pcm, rms) in framesToEmit {
-            onFrame?(pcm, rms)
+            frameCb?(pcm, rms)
         }
     }
 

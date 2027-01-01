@@ -420,18 +420,34 @@ public struct SafeBackupPreferences: Codable, Sendable {
 
     public func applying(to current: AppSettings) -> AppSettings {
         var next = current
-        if let v = deepgramModel { next.deepgramModel = v }
-        if let v = endpointingMs { next.endpointingMs = v }
-        if let v = utteranceEndMs { next.utteranceEndMs = v }
-        if let v = translationMode { next.translationMode = v }
-        if let v = llmBaseUrl { next.llmBaseUrl = v }
-        if let v = llmModel { next.llmModel = v }
+        if let v = deepgramModel, v == "nova-3" || v == "nova-2" { next.deepgramModel = v }
+        if let v = endpointingMs { next.endpointingMs = min(1500, max(200, v)) }
+        if let v = utteranceEndMs { next.utteranceEndMs = min(3000, max(1000, v)) }
+        if let v = translationMode {
+            let norm = v.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if norm == "LLM_ONLY" { next.translationMode = "LLM_ONLY" }
+            else if norm == "FREE_SHIELDED" || norm == "FREE_FALLBACK" || norm == "MLKIT_OFFLINE" { next.translationMode = "FREE_SHIELDED" }
+            else { next.translationMode = "AUTO" }
+        }
+        // Prevent untrusted backups from silently repointing existing API keys to an attacker URL
+        if current.llmApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let v = llmBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           v.lowercased().hasPrefix("https://"),
+           let u = URL(string: v), let h = u.host, !h.isEmpty {
+            next.llmBaseUrl = v
+        }
+        if let v = llmModel?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { next.llmModel = v }
         if let v = backupLlmEnabled { next.backupLlmEnabled = v }
-        if let v = backupLlmBaseUrl { next.backupLlmBaseUrl = v }
-        if let v = backupLlmModel { next.backupLlmModel = v }
-        if let v = activeCourseId { next.activeCourseId = v }
+        if current.backupLlmApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let v = backupLlmBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           v.lowercased().hasPrefix("https://"),
+           let u = URL(string: v), let h = u.host, !h.isEmpty {
+            next.backupLlmBaseUrl = v
+        }
+        if let v = backupLlmModel?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { next.backupLlmModel = v }
+        if let v = activeCourseId, v > 0 { next.activeCourseId = v }
         if let v = agcEnabled { next.agcEnabled = v }
-        if let v = fontSizePx { next.fontSizePx = v }
+        if let v = fontSizePx { next.fontSizePx = min(26, max(14, v)) }
         if let v = darkMode { next.darkMode = v }
         if let v = keepScreenOn { next.keepScreenOn = v }
         return next
@@ -460,10 +476,10 @@ public struct BackupDataBundle: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.courses = try c.decode([Course].self, forKey: .courses)
-        self.terms = try c.decode([GlossaryTerm].self, forKey: .terms)
+        self.terms = try c.decodeIfPresent([GlossaryTerm].self, forKey: .terms) ?? []
         self.folders = try c.decodeIfPresent([LectureFolder].self, forKey: .folders) ?? []
-        self.sessions = try c.decode([LectureSession].self, forKey: .sessions)
-        self.segments = try c.decode([TranscriptSegment].self, forKey: .segments)
+        self.sessions = try c.decodeIfPresent([LectureSession].self, forKey: .sessions) ?? []
+        self.segments = try c.decodeIfPresent([TranscriptSegment].self, forKey: .segments) ?? []
     }
 }
 
@@ -473,6 +489,10 @@ public struct BackupPayload: Codable, Sendable {
     public var exportedAt: String
     public var data: BackupDataBundle
     public var preferences: SafeBackupPreferences?
+
+    enum CodingKeys: String, CodingKey {
+        case schema, version, exportedAt, data, preferences
+    }
 
     public init(
         schema: String = "arcflow-backup",
@@ -486,6 +506,15 @@ public struct BackupPayload: Codable, Sendable {
         self.exportedAt = exportedAt
         self.data = data
         self.preferences = preferences
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schema = try c.decode(String.self, forKey: .schema)
+        self.version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 2
+        self.exportedAt = try c.decodeIfPresent(String.self, forKey: .exportedAt) ?? ""
+        self.data = try c.decode(BackupDataBundle.self, forKey: .data)
+        self.preferences = try c.decodeIfPresent(SafeBackupPreferences.self, forKey: .preferences)
     }
 }
 

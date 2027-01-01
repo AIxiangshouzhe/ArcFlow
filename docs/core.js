@@ -230,6 +230,13 @@ export class DeepgramClient {
     try {
       socket = new WebSocket(url, authSubprotocol(this.config.apiKey));
     } catch (err) {
+      if (err && err.name === "SyntaxError") {
+        this.shouldStayConnected = false;
+        clearInterval(this.keepAliveTimer);
+        clearTimeout(this.reconnectTimer);
+        this.onStateChange("error", "Deepgram API Key 格式无效（请检查是否含空格或特殊字符）");
+        return;
+      }
       this._scheduleReconnect(err.message);
       return;
     }
@@ -268,6 +275,8 @@ export class DeepgramClient {
       if (this.shouldStayConnected) {
         if (ev.code === 1008) {
           this.shouldStayConnected = false;
+          clearInterval(this.keepAliveTimer);
+          clearTimeout(this.reconnectTimer);
           this.onStateChange("error", "Deepgram API Key 无效或无权限");
           return;
         }
@@ -275,6 +284,8 @@ export class DeepgramClient {
           this.consecutiveInitialFailures++;
           if (this.consecutiveInitialFailures >= 3) {
             this.shouldStayConnected = false;
+            clearInterval(this.keepAliveTimer);
+            clearTimeout(this.reconnectTimer);
             this.onStateChange(
               "error",
               `连续 3 次连接握手失败 (code ${ev.code})，请检查 Deepgram API Key 或网络`
@@ -284,6 +295,8 @@ export class DeepgramClient {
         }
         this._scheduleReconnect(`连接断开 (${ev.code})`);
       } else {
+        clearInterval(this.keepAliveTimer);
+        clearTimeout(this.reconnectTimer);
         this.onStateChange("idle", "未连接");
       }
     };

@@ -17,8 +17,9 @@ public struct UtteranceRowView: View {
     @State private var pulseTranslating = false
 
     public var body: some View {
-        let englishBuilt = buildHighlightedEnglish()
-        let fallbackChips = segment.matchedTerms.filter { term in
+        let decodedTerms = segment.matchedTerms
+        let englishBuilt = buildHighlightedEnglish(decodedTerms: decodedTerms)
+        let fallbackChips = decodedTerms.filter { term in
             !englishBuilt.inlineKeys.contains(term.englishTerm.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         }
 
@@ -208,10 +209,10 @@ public struct UtteranceRowView: View {
         let lookupTerms: [MatchedTermRef]
     }
 
-    private func buildHighlightedEnglish() -> BuiltEnglish {
+    private func buildHighlightedEnglish(decodedTerms: [MatchedTermRef]) -> BuiltEnglish {
         var combined: [MatchedTermRef] = []
         var seen = Set<String>()
-        for t in segment.matchedTerms + allTerms.map(\.asMatchedRef) {
+        for t in decodedTerms + allTerms.map(\.asMatchedRef) {
             let k = t.englishTerm.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if !k.isEmpty && seen.insert(k).inserted {
                 combined.append(t)

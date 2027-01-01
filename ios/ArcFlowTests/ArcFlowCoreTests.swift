@@ -48,6 +48,10 @@ final class ArcFlowCoreTests: XCTestCase {
 
         let partialRestored = GlossaryMatcher.restoreTerms(translated: "该器件大幅降低了 ARCX1X。", shielded: shielded)
         XCTAssertTrue(partialRestored.contains("含术语：碳化硅场效应管（SiC MOSFET）"))
+
+        // CJK text without spaces around placeholders (regression test for ICU Unicode \b bug)
+        let compactRestored = GlossaryMatcher.restoreTerms(translated: "使用ARCX0X降低ARCX1X。", shielded: shielded)
+        XCTAssertEqual(compactRestored, "使用碳化硅场效应管（SiC MOSFET）降低开关损耗。")
     }
 
     func testUtteranceAssemblerFlushesProperly() {

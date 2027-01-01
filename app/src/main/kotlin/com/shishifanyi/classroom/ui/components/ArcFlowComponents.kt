@@ -802,12 +802,13 @@ fun ArcKaTeXMarkdownView(
     AndroidView(
         modifier = modifier,
         factory = { context ->
+            val appCtx = context.applicationContext
             WebView(context).apply {
                 setBackgroundColor(bgInt)
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = false
-                    allowFileAccess = true
+                    allowFileAccess = false
                     allowContentAccess = false
                     builtInZoomControls = false
                     displayZoomControls = false
@@ -818,21 +819,31 @@ fun ArcKaTeXMarkdownView(
                     object {
                         @JavascriptInterface
                         fun copyLatex(tex: String) {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("LaTeX", tex))
-                            post { latestOnCopied(tex) }
+                            post {
+                                val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("LaTeX", tex))
+                                latestOnCopied(tex)
+                            }
                         }
                     },
                     "ArcFlowBridge"
                 )
                 webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean = true
+
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): WebResourceResponse? {
-                        val url = request?.url?.toString().orEmpty()
-                        // Strictly offline: allow only local android_asset loads
-                        return if (url.startsWith("file:///android_asset/")) {
+                        val uri = request?.url
+                        val url = uri?.toString().orEmpty()
+                        val path = uri?.path.orEmpty()
+                        // Strictly offline: allow only local android_asset/katex loads without traversal
+                        val allowed = url.startsWith("file:///android_asset/katex/") && !path.contains("..")
+                        return if (allowed) {
                             super.shouldInterceptRequest(view, request)
                         } else {
                             WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
@@ -841,10 +852,14 @@ fun ArcKaTeXMarkdownView(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         pageLoaded = true
-                        view?.evaluateJavascript(
-                            "window.ArcFlowSummary && window.ArcFlowSummary.render('$latestEncodedMd', $latestIsDark);",
-                            null
-                        )
+                        val key = "$latestEncodedMd|$latestIsDark"
+                        if (view != null && view.tag != key) {
+                            view.tag = key
+                            view.evaluateJavascript(
+                                "window.ArcFlowSummary && window.ArcFlowSummary.render('$latestEncodedMd', $latestIsDark);",
+                                null
+                            )
+                        }
                     }
                 }
                 loadUrl("file:///android_asset/katex/summary.html")
@@ -853,11 +868,22 @@ fun ArcKaTeXMarkdownView(
         update = { webView ->
             webView.setBackgroundColor(bgInt)
             if (pageLoaded) {
-                webView.evaluateJavascript(
-                    "window.ArcFlowSummary && window.ArcFlowSummary.render('$encodedMd', $isDark);",
-                    null
-                )
+                val key = "$encodedMd|$isDark"
+                if (webView.tag != key) {
+                    webView.tag = key
+                    webView.evaluateJavascript(
+                        "window.ArcFlowSummary && window.ArcFlowSummary.render('$encodedMd', $isDark);",
+                        null
+                    )
+                }
             }
+        },
+        onRelease = { webView ->
+            webView.removeJavascriptInterface("ArcFlowBridge")
+            webView.stopLoading()
+            webView.loadUrl("about:blank")
+            webView.clearHistory()
+            webView.destroy()
         }
     )
 }

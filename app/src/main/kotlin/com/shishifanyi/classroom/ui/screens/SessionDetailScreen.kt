@@ -114,7 +114,8 @@ fun SessionDetailScreen(
     viewModel: MainViewModel,
     onOpenDrawer: () -> Unit,
     onBackToLive: () -> Unit,
-    onOpenSettings: (SettingsPane) -> Unit
+    onOpenSettings: (SettingsPane) -> Unit,
+    overlaysActive: Boolean = false
 ) {
     val colors = ArcFlowTheme.colors
     val context = LocalContext.current
@@ -124,8 +125,12 @@ fun SessionDetailScreen(
     val segments by viewModel.observeSessionSegments(sessionId).collectAsStateWithLifecycle(initialValue = emptyList())
     val allTerms by viewModel.allTerms.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val summarizing by viewModel.summaryGenerating.collectAsStateWithLifecycle()
-    val polishingProgress by viewModel.polishingProgress.collectAsStateWithLifecycle()
+    val rawSummarizing by viewModel.summaryGenerating.collectAsStateWithLifecycle()
+    val summarizingSessionId by viewModel.summaryGeneratingSessionId.collectAsStateWithLifecycle()
+    val summarizing = rawSummarizing && summarizingSessionId == sessionId
+    val rawPolishingProgress by viewModel.polishingProgress.collectAsStateWithLifecycle()
+    val polishingSessionId by viewModel.polishingSessionId.collectAsStateWithLifecycle()
+    val polishingProgress = if (polishingSessionId == sessionId) rawPolishingProgress else null
 
     var starredOnly by remember(sessionId) { mutableStateOf(false) }
     var findOpen by remember(sessionId) { mutableStateOf(false) }
@@ -176,8 +181,8 @@ fun SessionDetailScreen(
         // Nothing needed on initial load; deletion navigation is handled by drawer/back.
     }
 
-    // Intercept back to close summary overlay or find bar before exiting detail
-    BackHandler(enabled = summaryOpen || findOpen) {
+    // Intercept back to close summary overlay or find bar before exiting detail (yield to Drawer/Settings)
+    BackHandler(enabled = !overlaysActive && (summaryOpen || findOpen)) {
         when {
             summaryEditing -> summaryEditing = false
             summaryOpen -> summaryOpen = false

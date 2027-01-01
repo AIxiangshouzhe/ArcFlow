@@ -77,8 +77,42 @@ function isTableSeparator(line) {
 function splitTableRow(line) {
   let s = line.trim();
   if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|")) s = s.slice(0, -1);
-  return s.split("|").map((c) => c.trim());
+  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  const cells = [];
+  let cur = "";
+  let inMath = false;
+  let inCode = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && i + 1 < s.length) {
+      if (s[i + 1] === "|") {
+        cur += "|";
+        i++;
+        continue;
+      }
+      cur += ch + s[i + 1];
+      i++;
+      continue;
+    }
+    if (ch === "`" && !inMath) {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (ch === "$" && !inCode) {
+      inMath = !inMath;
+      cur += ch;
+      continue;
+    }
+    if (ch === "|" && !inMath && !inCode) {
+      cells.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
 }
 
 export function renderMarkdownWithMath(markdown) {
@@ -101,9 +135,20 @@ export function renderMarkdownWithMath(markdown) {
     return stashBlock(`<pre class="md-code"><code>${escapeHtml(body.replace(/\n$/, ""))}</code></pre>`);
   });
 
+  // Protect inline code spans before global display-math extraction so `$$...$$` stays literal code
+  const inlineCodeBackup = [];
+  text = text.replace(/`([^`\n]+)`/g, (m) => {
+    const id = `\u0001IC${inlineCodeBackup.length}\u0001`;
+    inlineCodeBackup.push(m);
+    return id;
+  });
+
   // Protect multi-line or standalone display math blocks $$...$$ and \[...\]
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => stashBlock(renderTex(tex, true)));
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, tex) => stashBlock(renderTex(tex, true)));
+
+  // Restore inline code spans so extractInlineAndMath() handles them properly
+  text = text.replace(/\u0001IC(\d+)\u0001/g, (_, idx) => inlineCodeBackup[Number(idx)] ?? "");
 
   const lines = text.split("\n");
   const htmlParts = [];

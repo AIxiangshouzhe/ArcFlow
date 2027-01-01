@@ -10,6 +10,7 @@ import com.shishifanyi.classroom.data.db.TranscriptSegmentEntity
 import com.shishifanyi.classroom.data.prefs.AppSettings
 import com.shishifanyi.classroom.data.prefs.SettingsRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -134,6 +135,7 @@ object BackupManager {
         ignoreUnknownKeys = true
         encodeDefaults = true
         explicitNulls = true
+        coerceInputValues = true
     }
 
     fun buildPayload(
@@ -239,6 +241,9 @@ object BackupManager {
         if (payload.schema != SCHEMA_ID) {
             throw IllegalArgumentException("不是有效的声弧备份文件")
         }
+        if (payload.version !in 1..SCHEMA_VERSION) {
+            throw IllegalArgumentException("不支持的备份版本：${payload.version}")
+        }
         if (payload.data.courses.isEmpty()) {
             throw IllegalArgumentException("备份文件中至少需要包含一个课程")
         }
@@ -247,20 +252,22 @@ object BackupManager {
 
     suspend fun exportBackupJson(db: AppDatabase, settings: AppSettings): Pair<String, BackupStats> =
         withContext(Dispatchers.IO) {
-            val courses = db.courseDao().getAll()
-            val terms = db.termDao().getAll()
-            val folders = db.folderDao().getAll()
-            val sessions = db.lectureSessionDao().getAll()
-            val segments = db.transcriptSegmentDao().getAll()
-            val payload = buildPayload(courses, terms, folders, sessions, segments, settings)
-            val stats = BackupStats(
-                courses = courses.size,
-                terms = terms.size,
-                folders = folders.size,
-                sessions = sessions.size,
-                segments = segments.size
-            )
-            encodePayload(payload) to stats
+            db.withTransaction {
+                val courses = db.courseDao().getAll()
+                val terms = db.termDao().getAll()
+                val folders = db.folderDao().getAll()
+                val sessions = db.lectureSessionDao().getAll()
+                val segments = db.transcriptSegmentDao().getAll()
+                val payload = buildPayload(courses, terms, folders, sessions, segments, settings)
+                val stats = BackupStats(
+                    courses = courses.size,
+                    terms = terms.size,
+                    folders = folders.size,
+                    sessions = sessions.size,
+                    segments = segments.size
+                )
+                encodePayload(payload) to stats
+            }
         }
 
     suspend fun importBackupJson(
@@ -269,74 +276,118 @@ object BackupManager {
         rawJson: String
     ): BackupStats = withContext(Dispatchers.IO) {
         val payload = parseAndValidate(rawJson)
-        val validCourseIds = payload.data.courses.map { it.id }.toSet()
-        val validFolderIds = payload.data.folders.map { it.id }.toSet()
-        val validSessionIds = payload.data.sessions.map { it.id }.toSet()
 
-        val courseEntities = payload.data.courses.map {
-            CourseEntity(
-                id = it.id,
-                name = it.name,
-                domain = it.domain,
-                description = it.description,
-                isGeneral = it.isGeneral || it.name == "EE & EV 综合通用",
-                createdAt = it.createdAt
-            )
-        }
-        val termEntities = payload.data.terms
-            .filter { it.courseId in validCourseIds && it.englishTerm.isNotBlank() && it.chineseTranslation.isNotBlank() }
-            .map {
-                TermEntity(
-                    id = it.id,
-                    courseId = it.courseId,
-                    englishTerm = it.englishTerm,
-                    chineseTranslation = it.chineseTranslation,
-                    keepEnglish = it.keepEnglish,
-                    boostInAsr = it.boostInAsr,
-                    notes = it.notes
+        var nextCourseId = 1L
+        val courseIdMap = mutableMapOf<Long, Long>()
+        val usedCourseIds = mutableSetOf<Long>()
+        val courseEntities = payload.data.courses
+            .filter { it.name.isNotBlank() }
+            .map { c ->
+                var id = if (c.id > 0L) c.id else nextCourseId
+                while (id <= 0L || id in usedCourseIds) id = nextCourseId++
+                if (id >= nextCourseId) nextCourseId = id + 1L
+                usedCourseIds.add(id)
+                if (c.id > 0L) courseIdMap[c.id] = id
+                CourseEntity(
+                    id = id,
+                    name = c.name.trim(),
+                    domain = c.domain.trim(),
+                    description = c.description.trim(),
+                    isGeneral = c.isGeneral || c.name.trim() == "EE & EV 综合通用",
+                    createdAt = c.createdAt
                 )
             }
+        if (courseEntities.isEmpty()) {
+            throw IllegalArgumentException("备份文件中至少需要包含一个有效课程")
+        }
+
+        var nextFolderId = 1L
+        val folderIdMap = mutableMapOf<Long, Long>()
+        val usedFolderIds = mutableSetOf<Long>()
         val folderEntities = payload.data.folders
             .filter { it.name.isNotBlank() }
-            .map {
+            .map { f ->
+                var id = if (f.id > 0L) f.id else nextFolderId
+                while (id <= 0L || id in usedFolderIds) id = nextFolderId++
+                if (id >= nextFolderId) nextFolderId = id + 1L
+                usedFolderIds.add(id)
+                if (f.id > 0L) folderIdMap[f.id] = id
                 FolderEntity(
-                    id = it.id,
-                    name = it.name.trim(),
-                    collapsed = it.collapsed,
-                    createdAt = it.createdAt
+                    id = id,
+                    name = f.name.trim(),
+                    collapsed = f.collapsed,
+                    createdAt = f.createdAt
                 )
             }
-        val sessionEntities = payload.data.sessions.map {
+
+        var nextTermId = 1L
+        val usedTermIds = mutableSetOf<Long>()
+        val termEntities = payload.data.terms
+            .mapNotNull { t ->
+                val cid = courseIdMap[t.courseId] ?: return@mapNotNull null
+                if (t.englishTerm.isBlank() || t.chineseTranslation.isBlank()) return@mapNotNull null
+                var id = if (t.id > 0L) t.id else nextTermId
+                while (id <= 0L || id in usedTermIds) id = nextTermId++
+                if (id >= nextTermId) nextTermId = id + 1L
+                usedTermIds.add(id)
+                TermEntity(
+                    id = id,
+                    courseId = cid,
+                    englishTerm = t.englishTerm.trim(),
+                    chineseTranslation = t.chineseTranslation.trim(),
+                    keepEnglish = t.keepEnglish,
+                    boostInAsr = t.boostInAsr,
+                    notes = t.notes.trim()
+                )
+            }
+
+        var nextSessionId = 1L
+        val sessionIdMap = mutableMapOf<Long, Long>()
+        val usedSessionIds = mutableSetOf<Long>()
+        val sessionEntities = payload.data.sessions.map { s ->
+            var id = if (s.id > 0L) s.id else nextSessionId
+            while (id <= 0L || id in usedSessionIds) id = nextSessionId++
+            if (id >= nextSessionId) nextSessionId = id + 1L
+            usedSessionIds.add(id)
+            if (s.id > 0L) sessionIdMap[s.id] = id
+            val cid = courseIdMap[s.courseId] ?: courseEntities.first().id
+            val fid = s.folderId?.let { folderIdMap[it] }
             LectureSessionEntity(
-                id = it.id,
-                courseId = it.courseId,
-                courseName = it.courseName,
-                title = it.title,
-                folderId = it.folderId?.takeIf { fid -> fid in validFolderIds },
-                startedAt = it.startedAt,
-                endedAt = it.endedAt,
-                durationSec = it.durationSec,
-                segmentCount = it.segmentCount,
-                summaryMarkdown = it.summaryMarkdown
+                id = id,
+                courseId = cid,
+                courseName = s.courseName.ifBlank { courseEntities.first { it.id == cid }.name },
+                title = s.title.ifBlank { s.courseName.ifBlank { "未命名课堂" } },
+                folderId = fid,
+                startedAt = s.startedAt,
+                endedAt = s.endedAt,
+                durationSec = s.durationSec,
+                segmentCount = s.segmentCount,
+                summaryMarkdown = s.summaryMarkdown
             )
         }
-        val segmentEntities = payload.data.segments
-            .filter { it.sessionId in validSessionIds }
-            .map {
-                TranscriptSegmentEntity(
-                    id = it.id,
-                    sessionId = it.sessionId,
-                    seqIndex = it.seqIndex,
-                    startOffsetMs = it.startOffsetMs,
-                    englishText = it.englishText,
-                    chineseText = it.chineseText,
-                    matchedTermsJson = it.matchedTermsJson,
-                    isStarred = it.isStarred,
-                    userNote = it.userNote,
-                    translationEngine = it.translationEngine,
-                    createdAt = it.createdAt
-                )
-            }
+
+        var nextSegId = 1L
+        val usedSegIds = mutableSetOf<Long>()
+        val segmentEntities = payload.data.segments.mapNotNull { seg ->
+            val sid = sessionIdMap[seg.sessionId] ?: return@mapNotNull null
+            var id = if (seg.id > 0L) seg.id else nextSegId
+            while (id <= 0L || id in usedSegIds) id = nextSegId++
+            if (id >= nextSegId) nextSegId = id + 1L
+            usedSegIds.add(id)
+            TranscriptSegmentEntity(
+                id = id,
+                sessionId = sid,
+                seqIndex = seg.seqIndex,
+                startOffsetMs = seg.startOffsetMs,
+                englishText = seg.englishText,
+                chineseText = seg.chineseText,
+                matchedTermsJson = seg.matchedTermsJson,
+                isStarred = seg.isStarred,
+                userNote = seg.userNote,
+                translationEngine = seg.translationEngine,
+                createdAt = seg.createdAt
+            )
+        }
 
         db.withTransaction {
             db.transcriptSegmentDao().deleteAll()
@@ -353,16 +404,19 @@ object BackupManager {
         }
 
         payload.preferences?.let { p ->
-            val resolvedCourseId = p.activeCourseId?.takeIf { it in validCourseIds } ?: courseEntities.first().id
+            val resolvedCourseId = p.activeCourseId?.let { courseIdMap[it] } ?: courseEntities.first().id
+            val safePrimaryUrl = p.llmBaseUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            val safeBackupUrl = p.backupLlmBaseUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            val existingSettings = prefs.settingsFlow.first()
             prefs.applyBackupPreferences(
                 deepgramModel = p.deepgramModel,
                 endpointingMs = p.endpointingMs,
                 utteranceEndMs = p.utteranceEndMs,
                 translationMode = p.translationMode,
-                llmBaseUrl = p.llmBaseUrl,
+                llmBaseUrl = if (existingSettings.llmApiKey.isBlank()) safePrimaryUrl else null,
                 llmModel = p.llmModel,
                 backupLlmEnabled = p.backupLlmEnabled,
-                backupLlmBaseUrl = p.backupLlmBaseUrl,
+                backupLlmBaseUrl = if (existingSettings.backupLlmApiKey.isBlank()) safeBackupUrl else null,
                 backupLlmModel = p.backupLlmModel,
                 activeCourseId = resolvedCourseId,
                 agcEnabled = p.agcEnabled,

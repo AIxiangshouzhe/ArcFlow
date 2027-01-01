@@ -176,150 +176,24 @@ struct KaTeXMarkdownWebView: UIViewRepresentable {
         context.coordinator.render(webView: webView, markdown: markdown, isDark: isDark)
     }
 
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "copyTex")
+        uiView.navigationDelegate = nil
+        uiView.stopLoading()
+    }
+
     private func loadShell(into webView: WKWebView) {
+        if let katexBase = Bundle.main.resourceURL?.appendingPathComponent("katex", isDirectory: true) {
+            let htmlURL = katexBase.appendingPathComponent("summary.html")
+            if FileManager.default.fileExists(atPath: htmlURL.path) {
+                webView.loadFileURL(htmlURL, allowingReadAccessTo: katexBase)
+                return
+            }
+        }
         let katexBase = Bundle.main.resourceURL?.appendingPathComponent("katex", isDirectory: true)
             ?? Bundle.main.resourceURL
-
-        let html = """
-        <!DOCTYPE html>
-        <html lang="zh-CN">
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-          <link rel="stylesheet" href="katex.min.css">
-          <script src="katex.min.js"></script>
-          <script src="markdown-math.js"></script>
-          <style>
-            :root {
-              --bg: #131314;
-              --surface: #1B1C1F;
-              --surface-subtle: rgba(255,255,255,0.04);
-              --border: rgba(255,255,255,0.09);
-              --border-strong: rgba(255,255,255,0.16);
-              --text: #ECECEC;
-              --text-secondary: #B4B4BD;
-              --text-muted: #71717A;
-              --accent: #60A5FA;
-            }
-            body.light {
-              --bg: #FFFFFF;
-              --surface: #F7F7F9;
-              --surface-subtle: rgba(0,0,0,0.03);
-              --border: rgba(0,0,0,0.08);
-              --border-strong: rgba(0,0,0,0.14);
-              --text: #171717;
-              --text-secondary: #52525B;
-              --text-muted: #8E8E93;
-              --accent: #2563EB;
-            }
-            * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-            html, body {
-              margin: 0;
-              padding: 0;
-              background: transparent;
-              color: var(--text);
-              font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
-              font-size: 15px;
-              line-height: 1.72;
-              -webkit-font-smoothing: antialiased;
-            }
-            #prose {
-              padding: 16px 18px 44px;
-              word-break: break-word;
-            }
-            #prose > :first-child { margin-top: 0; }
-            h1, h2, h3, h4 {
-              color: var(--text);
-              font-weight: 600;
-              letter-spacing: -0.015em;
-              line-height: 1.38;
-              margin: 22px 0 10px;
-            }
-            h1 { font-size: 18px; }
-            h2 { font-size: 16px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
-            h3 { font-size: 15px; }
-            p { margin: 8px 0 12px; color: var(--text-secondary); }
-            strong { color: var(--text); font-weight: 600; }
-            ul, ol { margin: 8px 0 14px; padding-left: 20px; color: var(--text-secondary); }
-            li { margin: 6px 0; }
-            hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
-            blockquote {
-              margin: 12px 0 14px;
-              padding: 6px 0 6px 13px;
-              border-left: 2.5px solid var(--accent);
-              color: var(--text-secondary);
-            }
-            code {
-              font-family: "SF Mono", ui-monospace, Menlo, monospace;
-              font-size: 13px;
-              padding: 1px 6px;
-              border-radius: 6px;
-              background: var(--surface-subtle);
-              color: var(--text);
-            }
-            pre.md-code, pre.math-fallback {
-              margin: 12px 0 14px;
-              padding: 12px 14px;
-              border-radius: 12px;
-              background: var(--surface);
-              border: 1px solid var(--border);
-              overflow-x: auto;
-              font-size: 12.5px;
-              line-height: 1.55;
-            }
-            pre.md-code code { background: transparent; padding: 0; }
-            .math-block {
-              margin: 14px 0 16px;
-              padding: 13px 14px;
-              border-radius: 14px;
-              background: var(--surface);
-              border: 1px solid var(--border);
-              overflow-x: auto;
-              text-align: center;
-              -webkit-overflow-scrolling: touch;
-            }
-            .math-block:active { border-color: var(--accent); }
-            .math-block .katex-display { margin: 0; }
-            .katex { font-size: 0.96em; color: var(--text); }
-            .md-table-wrap {
-              margin: 14px 0 16px;
-              overflow-x: auto;
-              border: 1px solid var(--border);
-              border-radius: 12px;
-              background: var(--surface);
-              -webkit-overflow-scrolling: touch;
-            }
-            table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
-            th, td { padding: 9px 11px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
-            th { font-weight: 600; color: var(--text); background: var(--surface-subtle); white-space: nowrap; }
-            td { color: var(--text-secondary); }
-            tr:last-child td { border-bottom: none; }
-          </style>
-        </head>
-        <body>
-          <article id="prose"></article>
-          <script>
-            window.applyArcFlowSummary = function(md, isDark) {
-              document.body.classList.toggle('light', !isDark);
-              var el = document.getElementById('prose');
-              if (typeof window.renderMarkdownWithMath === 'function') {
-                el.innerHTML = window.renderMarkdownWithMath(md || '');
-              } else {
-                el.textContent = md || '';
-              }
-              el.querySelectorAll('.math-block').forEach(function(block) {
-                block.addEventListener('click', function() {
-                  var tex = block.getAttribute('data-tex') || '';
-                  if (tex && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.copyTex) {
-                    window.webkit.messageHandlers.copyTex.postMessage(tex);
-                  }
-                });
-              });
-            };
-          </script>
-        </body>
-        </html>
-        """
+        let bodyClass = isDark ? "" : "light"
+        let html = "<!DOCTYPE html><html><body class=\"\(bodyClass)\"><article id=\"prose\"></article></body></html>"
         webView.loadHTMLString(html, baseURL: katexBase)
     }
 
@@ -333,6 +207,14 @@ struct KaTeXMarkdownWebView: UIViewRepresentable {
 
         init(onCopyTex: @escaping (String) -> Void) {
             self.onCopyTex = onCopyTex
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if let url = navigationAction.request.url, url.isFileURL || url.absoluteString == "about:blank" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

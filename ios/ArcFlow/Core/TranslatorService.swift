@@ -33,8 +33,13 @@ public enum TranslatorService {
         timeoutSec: TimeInterval = 12
     ) async throws -> String {
         let trimmedBase = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !trimmedBase.isEmpty, let url = URL(string: "\(trimmedBase)/chat/completions") else {
-            throw TranslatorError.missingConfig("无效的 LLM Base URL")
+        guard !trimmedBase.isEmpty,
+              let url = URL(string: "\(trimmedBase)/chat/completions"),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "https" || scheme == "http"),
+              let host = url.host,
+              !host.isEmpty else {
+            throw TranslatorError.missingConfig("无效的 LLM Base URL（需包含有效域名）")
         }
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
@@ -136,9 +141,31 @@ public enum TranslatorService {
         )
     }
 
+    private static func safeTruncatePreservingTokens(_ text: String, maxLen: Int = 480) -> String {
+        guard text.count > maxLen else { return text }
+        let ns = text as NSString
+        let utf16Max = min(ns.length, maxLen)
+        var cut = utf16Max
+        if let re = try? NSRegularExpression(pattern: "ARCX\\d+X", options: [.caseInsensitive]) {
+            for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let start = m.range.location
+                let end = m.range.location + m.range.length
+                if start < cut && end > cut {
+                    cut = start
+                    break
+                }
+            }
+        }
+        let prefixStr = ns.substring(to: cut)
+        if let spaceIdx = prefixStr.lastIndex(of: " "), prefixStr.distance(from: prefixStr.startIndex, to: spaceIdx) > Int(Double(maxLen) * 0.6) {
+            return String(prefixStr[..<spaceIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return prefixStr.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public static func translateWithFreeShielded(englishText: String, matchedTerms: [MatchedTermRef]) async throws -> String {
         let shielded = GlossaryMatcher.shieldTerms(text: englishText, matchedTerms: matchedTerms)
-        let q = String(shielded.maskedText.prefix(480))
+        let q = safeTruncatePreservingTokens(shielded.maskedText, maxLen: 480)
         var comps = URLComponents(string: "https://api.mymemory.translated.net/get")!
         comps.queryItems = [
             URLQueryItem(name: "q", value: q),

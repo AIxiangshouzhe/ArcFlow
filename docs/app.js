@@ -91,7 +91,7 @@ const state = {
   detailSessionId: null,
   detailStarredOnly: false,
   summaryPanelOpen: false,
-  summaryGenerating: false,
+  summaryGeneratingSessionId: null,
   summaryEditing: false,
   isRunning: false,
   isPaused: false,
@@ -113,6 +113,9 @@ const assembler = new UtteranceAssembler();
 let audioCapturer = null;
 let deepgramClient = null;
 let timerInterval = null;
+let detailRenderToken = 0;
+let batchPolishSessionId = null;
+let batchPolishCancelled = false;
 let toastTimer = null;
 let socketBaseOffsetMs = 0;
 let lastUtteranceOffsetMs = 0;
@@ -377,8 +380,9 @@ function renderCourseSelects() {
 
   const menuHtml = state.courses
     .map((c) => {
-      const selected = c.id === activeId;
-      return `<button type="button" class="dropdown-item${selected ? " selected" : ""}" data-course-id="${c.id}" role="option" aria-selected="${selected}">
+      const cid = Number(c.id);
+      const selected = cid === activeId;
+      return `<button type="button" class="dropdown-item${selected ? " selected" : ""}" data-course-id="${escapeHtml(String(cid))}" role="option" aria-selected="${selected}">
         <span class="ellipsis">${escapeHtml(c.name)}</span>
         ${selected ? ICONS.check : ""}
       </button>`;
@@ -461,7 +465,8 @@ function buildSegmentCard(seg, { onStar, onNote, onRetranslate }) {
     matched = [];
   }
 
-  const fontSize = state.settings.fontSizePx || 17;
+  const rawFont = Number(state.settings.fontSizePx);
+  const fontSize = Number.isFinite(rawFont) ? Math.min(26, Math.max(14, Math.round(rawFont))) : 17;
   const isTranslating = !seg.chineseText || seg.chineseText === "翻译中…";
   const { html: englishHtml, inlineKeys, lookupTerms } = renderHighlightedEnglish(seg.englishText, matched);
   // Only show bottom chip fallback for matched terms that did not appear inline
@@ -668,18 +673,30 @@ async function startLecture() {
     state.autoScroll = true;
     assembler.reset();
 
-    const cleanTitle = await generateCleanSessionTitle(state.courseName);
-    const targetFolder =
-      state.activeFolderId != null ? state.folders.find((f) => f.id === state.activeFolderId) : null;
-    if (targetFolder?.collapsed) {
-      await store.updateFolder(targetFolder.id, { collapsed: false });
+    try {
+      const cleanTitle = await generateCleanSessionTitle(state.courseName);
+      const targetFolder =
+        state.activeFolderId != null ? state.folders.find((f) => f.id === state.activeFolderId) : null;
+      if (targetFolder?.collapsed) {
+        await store.updateFolder(targetFolder.id, { collapsed: false });
+      }
+      state.sessionId = await store.createSession({
+        courseId: state.courseId,
+        courseName: state.courseName,
+        title: cleanTitle,
+        folderId: targetFolder ? targetFolder.id : null,
+      });
+    } catch (err) {
+      await audioCapturer?.stop().catch(() => {});
+      audioCapturer = null;
+      state.isRunning = false;
+      state.isPaused = false;
+      state.asrState = "error";
+      state.statusMessage = err.message || "创建课堂记录失败";
+      showToast(`无法开始录制：${err.message || err}`);
+      updateLiveChrome();
+      return;
     }
-    state.sessionId = await store.createSession({
-      courseId: state.courseId,
-      courseName: state.courseName,
-      title: cleanTitle,
-      folderId: targetFolder ? targetFolder.id : null,
-    });
 
     state.asrState = "connecting";
     state.statusMessage = "";
@@ -829,7 +846,10 @@ function persistAndTranslate(utterance) {
         upsertLiveSegmentCard(localSeg);
       }
     }
-    if (!outcome.isError && outcome.chineseText) {
+    if (state.activeView === "detail" && state.detailSessionId === sid) {
+      renderDetail();
+    }
+    if (!outcome.isError && outcome.chineseText && state.sessionId === sid) {
       state.recentTurns.push({ english: utterance.text, chinese: outcome.chineseText });
       if (state.recentTurns.length > 4) state.recentTurns.shift();
     }
@@ -880,10 +900,12 @@ async function stopLecture() {
     const endedCourseName = state.courseName;
     const endedSegments = [...state.segments];
     let expectedTitle = "";
+    let expectedStartedAt = null;
 
     if (endedSessionId) {
       const existingSession = await store.getSession(endedSessionId);
       expectedTitle = existingSession?.title || "";
+      expectedStartedAt = existingSession?.startedAt ?? null;
       await store.updateSession(endedSessionId, {
         endedAt: Date.now(),
         durationSec: state.elapsedSeconds,
@@ -904,6 +926,7 @@ async function stopLecture() {
         courseName: endedCourseName,
         segments: endedSegments,
         expectedTitle,
+        expectedStartedAt,
       });
     }
   } finally {
@@ -919,7 +942,7 @@ function hasLlmConfigured() {
   );
 }
 
-async function autoTitleSessionInBackground({ sessionId, courseName, segments, expectedTitle }) {
+async function autoTitleSessionInBackground({ sessionId, courseName, segments, expectedTitle, expectedStartedAt }) {
   if (!hasLlmConfigured()) return;
   const totalChars = segments.reduce((sum, s) => sum + (s.englishText || "").trim().length, 0);
   if (totalChars < 20) return;
@@ -930,7 +953,9 @@ async function autoTitleSessionInBackground({ sessionId, courseName, segments, e
       settings: state.settings,
     });
     const current = await store.getSession(sessionId);
-    if (!current || (expectedTitle && current.title !== expectedTitle)) return;
+    if (!current) return;
+    if (expectedTitle && current.title !== expectedTitle) return;
+    if (expectedStartedAt != null && current.startedAt !== expectedStartedAt) return;
     await store.updateSession(sessionId, { title: aiTitle });
     await renderSidebarHistory();
     if (state.activeView === "detail" && state.detailSessionId === sessionId) {
@@ -1308,7 +1333,12 @@ function openExportSessionModal(session) {
 }
 
 async function deleteSessionWithConfirm(s) {
+  if (state.isRunning && state.sessionId === s.id) {
+    showToast("请先结束当前录制再删除");
+    return;
+  }
   if (!confirm(`删除「${s.title}」？`)) return;
+  if (batchPolishSessionId === s.id) batchPolishCancelled = true;
   await store.deleteSession(s.id);
   if (state.activeView === "detail" && state.detailSessionId === s.id) {
     state.detailSessionId = null;
@@ -1385,15 +1415,19 @@ function buildSessionRow(s) {
   const moreBtn = row.querySelector('[data-act="more"]');
   moreBtn.onclick = (ev) => {
     ev.stopPropagation();
-    openContextMenu(moreBtn, row, [
+    const isLiveSession = state.isRunning && state.sessionId === s.id;
+    const menuItems = [
       { label: "重命名", icon: ICONS.note, onClick: () => openRenameSessionModal(s) },
       { label: "AI 命名", icon: ICONS.sparkle, onClick: () => manualAiTitleSession(s) },
       { label: "移至文件夹", icon: ICONS.folderSm, onClick: () => openMoveSessionModal(s) },
       { label: "所属课程", icon: ICONS.book, onClick: () => openChangeSessionCourseModal(s) },
       { label: "导出记录", icon: ICONS.download, onClick: () => openExportSessionModal(s) },
-      { sep: true },
-      { label: "删除", icon: ICONS.trash, danger: true, onClick: () => deleteSessionWithConfirm(s) },
-    ]);
+    ];
+    if (!isLiveSession) {
+      menuItems.push({ sep: true });
+      menuItems.push({ label: "删除", icon: ICONS.trash, danger: true, onClick: () => deleteSessionWithConfirm(s) });
+    }
+    openContextMenu(moreBtn, row, menuItems);
   };
   return row;
 }
@@ -1678,10 +1712,13 @@ function openSessionDetail(sessionId) {
   state.detailSessionId = Number(sessionId);
   state.detailStarredOnly = false;
   state.summaryEditing = false;
-  state.summaryGenerating = false;
   state.summaryPanelOpen = false;
   switchView("detail");
   renderDetail({ autoOpenSummary: true });
+}
+
+function isSummaryGeneratingFor(sessionId) {
+  return state.summaryGeneratingSessionId !== null && state.summaryGeneratingSessionId === Number(sessionId);
 }
 
 function setSummaryPanelOpen(open) {
@@ -1696,7 +1733,8 @@ function setSummaryPanelOpen(open) {
 function renderSummaryPanel(session) {
   const md = session?.summaryMarkdown?.trim() || "";
   const hasMd = Boolean(md);
-  const editing = state.summaryEditing && !state.summaryGenerating;
+  const isGenerating = isSummaryGeneratingFor(session?.id);
+  const editing = state.summaryEditing && !isGenerating;
 
   $("detailSummaryPanel").classList.toggle("hidden", !state.summaryPanelOpen);
   $("btnGenSummary").classList.toggle("is-active", state.summaryPanelOpen);
@@ -1704,20 +1742,26 @@ function renderSummaryPanel(session) {
   $("summaryReadView").classList.toggle("hidden", editing);
   $("summaryEditView").classList.toggle("hidden", !editing);
 
-  $("btnSummaryEdit").disabled = state.summaryGenerating;
-  $("btnSummaryCopy").disabled = !hasMd || state.summaryGenerating;
-  $("btnSummaryRegen").disabled = state.summaryGenerating;
+  $("btnSummaryEdit").disabled = isGenerating;
+  $("btnSummaryCopy").disabled = !hasMd || isGenerating;
+  $("btnSummaryRegen").disabled = isGenerating;
+
+  const genBtn = $("btnGenSummary");
+  if (genBtn) {
+    genBtn.disabled = isGenerating;
+    genBtn.innerHTML = isGenerating ? `${ICONS.sparkle}<span>生成中…</span>` : `${ICONS.sparkle}<span>总结</span>`;
+  }
 
   if (editing) {
     $("summaryEditorInput").value = session?.summaryMarkdown || "";
     return;
   }
 
-  $("summaryLoadingState").classList.toggle("hidden", !state.summaryGenerating);
-  $("summaryEmptyState").classList.toggle("hidden", state.summaryGenerating || hasMd);
+  $("summaryLoadingState").classList.toggle("hidden", !isGenerating);
+  $("summaryEmptyState").classList.toggle("hidden", isGenerating || hasMd);
 
   const body = $("detailSummaryBody");
-  if (!state.summaryGenerating && hasMd) {
+  if (!isGenerating && hasMd) {
     body.innerHTML = renderMarkdownWithMath(md);
     body.classList.remove("hidden");
     body.querySelectorAll(".math-block").forEach((block) => {
@@ -1739,19 +1783,17 @@ function renderSummaryPanel(session) {
 }
 
 async function runGenerateSummary() {
-  if (state.summaryGenerating || !state.detailSessionId) return;
-  const s = await store.getSession(state.detailSessionId);
-  const segs = await store.getSegmentsBySession(state.detailSessionId);
+  if (state.summaryGeneratingSessionId !== null || !state.detailSessionId) return;
+  const targetId = state.detailSessionId;
+  const s = await store.getSession(targetId);
+  const segs = await store.getSegmentsBySession(targetId);
   if (!s) return;
 
   state.summaryEditing = false;
-  state.summaryGenerating = true;
+  state.summaryGeneratingSessionId = targetId;
   setSummaryPanelOpen(true);
   renderSummaryPanel(s);
 
-  const btn = $("btnGenSummary");
-  btn.disabled = true;
-  btn.innerHTML = `${ICONS.sparkle}<span>生成中…</span>`;
   try {
     const md = await generateSummaryWithFailover({
       courseName: s.courseName,
@@ -1759,18 +1801,23 @@ async function runGenerateSummary() {
       segments: segs,
       settings: state.settings,
     });
-    await store.updateSession(s.id, { summaryMarkdown: md });
-    s.summaryMarkdown = md;
-    showToast("AI 总结已生成");
+    const stillExists = await store.getSession(targetId);
+    if (!stillExists) return;
+    await store.updateSession(targetId, { summaryMarkdown: md });
+    if (state.activeView === "detail" && state.detailSessionId === targetId) {
+      showToast("AI 总结已生成");
+    }
   } catch (err) {
-    showToast(`生成失败：${err.message}`);
+    if (state.activeView === "detail" && state.detailSessionId === targetId) {
+      showToast(`生成失败：${err.message}`);
+    }
   } finally {
-    state.summaryGenerating = false;
-    btn.disabled = false;
-    btn.innerHTML = `${ICONS.sparkle}<span>总结</span>`;
-    if (state.activeView === "detail" && state.detailSessionId === s.id) {
-      const latest = await store.getSession(s.id);
-      renderSummaryPanel(latest || s);
+    if (state.summaryGeneratingSessionId === targetId) {
+      state.summaryGeneratingSessionId = null;
+    }
+    if (state.activeView === "detail" && state.detailSessionId != null) {
+      const latest = await store.getSession(state.detailSessionId);
+      if (latest) renderSummaryPanel(latest);
     }
   }
 }
@@ -1811,8 +1858,11 @@ function initSummaryResizer() {
 
 async function renderDetail({ autoOpenSummary = false } = {}) {
   if (!state.detailSessionId) return;
-  const session = await store.getSession(state.detailSessionId);
-  const segs = await store.getSegmentsBySession(state.detailSessionId);
+  const myToken = ++detailRenderToken;
+  const targetId = state.detailSessionId;
+  const session = await store.getSession(targetId);
+  const segs = await store.getSegmentsBySession(targetId);
+  if (myToken !== detailRenderToken || state.detailSessionId !== targetId) return;
   if (!session) return switchView("live");
 
   const degradedCount = segs.filter((s) => isDegradedSegment(s)).length;
@@ -1957,10 +2007,12 @@ function renderGlossary() {
   const tabs = $("glossaryCourseTabs");
   tabs.innerHTML = state.courses
     .map(
-      (c) =>
-        `<button class="course-tab ${c.id === state.glossaryCourseId ? "active" : ""}" data-cid="${c.id}">${escapeHtml(
+      (c) => {
+        const cid = Number(c.id);
+        return `<button class="course-tab ${cid === state.glossaryCourseId ? "active" : ""}" data-cid="${escapeHtml(String(cid))}">${escapeHtml(
           c.name
-        )}</button>`
+        )}</button>`;
+      }
     )
     .join("");
   tabs.querySelectorAll(".course-tab").forEach((btn) => {
@@ -2306,7 +2358,7 @@ function syncSettingsUi() {
         syncSettingsUi();
       } else {
         if (matchesNamed) {
-          state.settings = saveSettings({ llmBaseUrl: "https://" });
+          state.settings = saveSettings({ llmBaseUrl: "" });
           syncSettingsUi();
         }
         $("setLlmUrl").focus();
@@ -2339,7 +2391,7 @@ function syncSettingsUi() {
         syncSettingsUi();
       } else {
         if (bkMatchesNamed) {
-          state.settings = saveSettings({ backupLlmBaseUrl: "https://" });
+          state.settings = saveSettings({ backupLlmBaseUrl: "" });
           syncSettingsUi();
         }
         $("setBackupUrl").focus();
@@ -2505,8 +2557,13 @@ function bindEvents() {
   };
 
   $("btnBatchPolish").onclick = async () => {
-    const s = await store.getSession(state.detailSessionId);
-    const segs = await store.getSegmentsBySession(state.detailSessionId);
+    if (batchPolishSessionId !== null) {
+      showToast("已有精译任务进行中，请稍候");
+      return;
+    }
+    const targetSessionId = state.detailSessionId;
+    const s = await store.getSession(targetSessionId);
+    const segs = await store.getSegmentsBySession(targetSessionId);
     if (!s || !segs.length) return;
     const hasLlm = Boolean(
       state.settings.llmApiKey?.trim() ||
@@ -2525,13 +2582,20 @@ function bindEvents() {
 
     const btn = $("btnBatchPolish");
     btn.disabled = true;
+    batchPolishSessionId = targetSessionId;
+    batchPolishCancelled = false;
     let okCount = 0;
     const segMap = new Map(segs.map((x) => [x.id, { ...x }]));
 
     try {
       for (let i = 0; i < targets.length; i++) {
+        if (batchPolishCancelled || !(await store.getSession(targetSessionId))) {
+          break;
+        }
         const seg = targets[i];
-        btn.innerHTML = `${ICONS.wand}<span>${i + 1}/${targets.length}</span>`;
+        if (state.activeView === "detail" && state.detailSessionId === targetSessionId) {
+          btn.innerHTML = `${ICONS.wand}<span>${i + 1}/${targets.length}</span>`;
+        }
         const pos = segs.findIndex((x) => x.id === seg.id);
         const ctx =
           pos > 0
@@ -2549,7 +2613,7 @@ function bindEvents() {
           recentContext: ctx,
           settings: polishSettings,
         });
-        if (!outcome.isError) {
+        if (!outcome.isError && !batchPolishCancelled) {
           okCount++;
           const matchedRefs = matchedTerms.map((t) => ({
             englishTerm: t.englishTerm,
@@ -2571,12 +2635,16 @@ function bindEvents() {
           });
         }
       }
-      showToast(`已精译 ${okCount}/${targets.length} 句`);
+      if (!batchPolishCancelled) {
+        showToast(`已精译 ${okCount}/${targets.length} 句`);
+      }
     } catch (err) {
       showToast(`精译中断：${err.message}`);
     } finally {
+      batchPolishSessionId = null;
+      batchPolishCancelled = false;
       btn.disabled = false;
-      if (state.activeView === "detail" && state.detailSessionId === s.id) {
+      if (state.activeView === "detail" && state.detailSessionId === targetSessionId) {
         renderDetail();
       }
     }
@@ -2837,15 +2905,28 @@ function bindEvents() {
       const backup = await store.exportBackup();
       const json = JSON.stringify(backup, null, 2);
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const filename = `ArcFlow_backup_${stamp}.json`;
       const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      if (typeof File === "function" && navigator.canShare) {
+        try {
+          const file = new File([blob], filename, { type: "application/json" });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: filename });
+            showToast(`已导出备份（${backup.data.sessions.length} 堂课 · ${backup.data.terms.length} 条术语）`);
+            return;
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `ArcFlow_backup_${stamp}.json`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
       showToast(`已导出备份（${backup.data.sessions.length} 堂课 · ${backup.data.terms.length} 条术语）`);
     } catch (err) {
       showToast(`导出失败：${err.message}`);
@@ -2954,6 +3035,13 @@ async function init() {
   syncSettingsUi();
   await renderSidebarHistory();
   switchView("live");
+
+  window.addEventListener("beforeunload", (ev) => {
+    if (state.isRunning) {
+      ev.preventDefault();
+      ev.returnValue = "";
+    }
+  });
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});

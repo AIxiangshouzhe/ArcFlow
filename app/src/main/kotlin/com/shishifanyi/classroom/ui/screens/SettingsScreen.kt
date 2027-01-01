@@ -148,7 +148,7 @@ fun SettingsScreen(
                 onSuccess = { (jsonStr, stats) ->
                     runCatching {
                         withContext(Dispatchers.IO) {
-                            context.contentResolver.openOutputStream(uri)?.use { os ->
+                            context.contentResolver.openOutputStream(uri, "wt")?.use { os ->
                                 os.write(jsonStr.toByteArray(Charsets.UTF_8))
                             } ?: error("无法写入目标文件")
                         }
@@ -175,8 +175,20 @@ fun SettingsScreen(
         scope.launch {
             runCatching {
                 val raw = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                        ?: error("无法读取备份文件")
+                    val maxBytes = 20L * 1024L * 1024L
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxBytes) error("备份文件过大（超过 20 MB）")
+                            out.write(buf, 0, n)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    } ?: error("无法读取备份文件")
                 }
                 BackupManager.parseAndValidate(raw)
                 raw

@@ -86,9 +86,50 @@ function openDb() {
         db.createObjectStore("folders", { keyPath: "id", autoIncrement: true });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onblocked = () => {
+      console.warn("ArcFlowDB upgrade blocked by another open tab.");
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        store.dbPromise = null;
+        store._initPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
+}
+
+function isValidHttpsUrl(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === "https:" && Boolean(u.host);
+  } catch {
+    return false;
+  }
+}
+
+function toPosInt(v) {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function clampInt(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function normalizeTranslationMode(v) {
+  const s = String(v || "").trim().toUpperCase();
+  if (s === "LLM_ONLY") return "LLM_ONLY";
+  if (s === "FREE_SHIELDED" || s === "FREE_FALLBACK" || s === "MLKIT_OFFLINE") return "FREE_SHIELDED";
+  return "AUTO";
 }
 
 function txReq(req) {
@@ -101,15 +142,27 @@ function txReq(req) {
 class ArcFlowStore {
   constructor() {
     this.dbPromise = null;
+    this._initPromise = null;
   }
 
   async init() {
     if (!this.dbPromise) {
-      this.dbPromise = openDb();
+      this.dbPromise = openDb().catch((err) => {
+        this.dbPromise = null;
+        throw err;
+      });
     }
     const db = await this.dbPromise;
-    await this.seedIfEmpty(db);
-    await this.cleanLegacyTimestampTitles(db);
+    if (!this._initPromise) {
+      this._initPromise = (async () => {
+        await this.seedIfEmpty(db);
+        await this.cleanLegacyTimestampTitles(db);
+      })().catch((err) => {
+        this._initPromise = null;
+        throw err;
+      });
+    }
+    await this._initPromise;
     return db;
   }
 
@@ -421,8 +474,11 @@ class ArcFlowStore {
   }
 
   async importBackup(payload) {
-    if (!payload || payload.schema !== "arcflow-backup" || !payload.data) {
+    if (!payload || payload.schema !== "arcflow-backup" || !payload.data || typeof payload.data !== "object") {
       throw new Error("无效的声弧备份文件");
+    }
+    if (payload.version != null && payload.version !== 1 && payload.version !== 2) {
+      throw new Error(`不支持的备份版本：${payload.version}`);
     }
     const { courses, terms, folders = [], sessions, segments } = payload.data;
     if (
@@ -434,8 +490,153 @@ class ArcFlowStore {
     ) {
       throw new Error("备份文件数据结构不完整");
     }
-    if (courses.length === 0) {
-      throw new Error("备份文件中至少需要包含一个课程");
+
+    // Strict entity normalization & ID coercion (prevents string-key XSS, ID=0 overwrite, orphan refs)
+    let nextCourseId = 1;
+    const seenCourseIds = new Set();
+    const courseIdMap = new Map();
+    const cleanCourses = [];
+    for (const c of courses) {
+      if (!c || typeof c !== "object") continue;
+      const name = String(c.name || "").trim();
+      if (!name) continue;
+      const rawId = toPosInt(c.id);
+      let id = rawId;
+      while (id === null || seenCourseIds.has(id)) {
+        id = nextCourseId++;
+      }
+      if (id >= nextCourseId) nextCourseId = id + 1;
+      seenCourseIds.add(id);
+      if (rawId !== null) courseIdMap.set(rawId, id);
+      cleanCourses.push({
+        id,
+        name,
+        domain: String(c.domain || "EE & EV").trim(),
+        description: String(c.description || "").trim(),
+        isGeneral: Boolean(c.isGeneral || name === "EE & EV 综合通用"),
+        createdAt: Number.isFinite(Number(c.createdAt)) ? Number(c.createdAt) : Date.now(),
+      });
+    }
+    if (cleanCourses.length === 0) {
+      throw new Error("备份文件中至少需要包含一个有效课程");
+    }
+
+    let nextFolderId = 1;
+    const seenFolderIds = new Set();
+    const folderIdMap = new Map();
+    const cleanFolders = [];
+    for (const f of folders) {
+      if (!f || typeof f !== "object") continue;
+      const name = String(f.name || "").trim();
+      if (!name) continue;
+      const rawId = toPosInt(f.id);
+      let id = rawId;
+      while (id === null || seenFolderIds.has(id)) {
+        id = nextFolderId++;
+      }
+      if (id >= nextFolderId) nextFolderId = id + 1;
+      seenFolderIds.add(id);
+      if (rawId !== null) folderIdMap.set(rawId, id);
+      cleanFolders.push({
+        id,
+        name,
+        collapsed: Boolean(f.collapsed),
+        createdAt: Number.isFinite(Number(f.createdAt)) ? Number(f.createdAt) : Date.now(),
+      });
+    }
+
+    let nextTermId = 1;
+    const seenTermIds = new Set();
+    const cleanTerms = [];
+    for (const t of terms) {
+      if (!t || typeof t !== "object") continue;
+      const rawCid = toPosInt(t.courseId);
+      const cid = rawCid !== null && courseIdMap.has(rawCid) ? courseIdMap.get(rawCid) : null;
+      const en = String(t.englishTerm || "").trim();
+      const zh = String(t.chineseTranslation || "").trim();
+      if (cid === null || !en || !zh) continue;
+      const rawId = toPosInt(t.id);
+      let id = rawId;
+      while (id === null || seenTermIds.has(id)) {
+        id = nextTermId++;
+      }
+      if (id >= nextTermId) nextTermId = id + 1;
+      seenTermIds.add(id);
+      cleanTerms.push({
+        id,
+        courseId: cid,
+        englishTerm: en,
+        chineseTranslation: zh,
+        keepEnglish: t.keepEnglish !== false,
+        boostInAsr: t.boostInAsr !== false,
+        notes: String(t.notes || "").trim(),
+      });
+    }
+
+    let nextSessionId = 1;
+    const seenSessionIds = new Set();
+    const sessionIdMap = new Map();
+    const cleanSessions = [];
+    for (const s of sessions) {
+      if (!s || typeof s !== "object") continue;
+      const rawId = toPosInt(s.id);
+      let id = rawId;
+      while (id === null || seenSessionIds.has(id)) {
+        id = nextSessionId++;
+      }
+      if (id >= nextSessionId) nextSessionId = id + 1;
+      seenSessionIds.add(id);
+      if (rawId !== null) sessionIdMap.set(rawId, id);
+
+      const rawCid = toPosInt(s.courseId);
+      const cid = rawCid !== null && courseIdMap.has(rawCid) ? courseIdMap.get(rawCid) : cleanCourses[0].id;
+      const rawFid = s.folderId != null ? toPosInt(s.folderId) : null;
+      const fid = rawFid !== null && folderIdMap.has(rawFid) ? folderIdMap.get(rawFid) : null;
+      const title = String(s.title || s.courseName || "未命名课堂").trim();
+      const courseName = String(s.courseName || cleanCourses.find((c) => c.id === cid)?.name || "").trim();
+
+      cleanSessions.push({
+        id,
+        courseId: cid,
+        courseName,
+        title,
+        folderId: fid,
+        startedAt: Number.isFinite(Number(s.startedAt)) ? Number(s.startedAt) : Date.now(),
+        endedAt: s.endedAt != null && Number.isFinite(Number(s.endedAt)) ? Number(s.endedAt) : null,
+        durationSec: Math.max(0, Math.round(Number(s.durationSec) || 0)),
+        segmentCount: Math.max(0, Math.round(Number(s.segmentCount) || 0)),
+        summaryMarkdown: String(s.summaryMarkdown || ""),
+      });
+    }
+
+    let nextSegId = 1;
+    const seenSegIds = new Set();
+    const cleanSegments = [];
+    for (const seg of segments) {
+      if (!seg || typeof seg !== "object") continue;
+      const rawSid = toPosInt(seg.sessionId);
+      const sid = rawSid !== null && sessionIdMap.has(rawSid) ? sessionIdMap.get(rawSid) : null;
+      if (sid === null) continue;
+      const rawId = toPosInt(seg.id);
+      let id = rawId;
+      while (id === null || seenSegIds.has(id)) {
+        id = nextSegId++;
+      }
+      if (id >= nextSegId) nextSegId = id + 1;
+      seenSegIds.add(id);
+      cleanSegments.push({
+        id,
+        sessionId: sid,
+        seqIndex: Math.max(0, Math.round(Number(seg.seqIndex) || 0)),
+        startOffsetMs: Math.max(0, Math.round(Number(seg.startOffsetMs) || 0)),
+        englishText: String(seg.englishText || ""),
+        chineseText: String(seg.chineseText || ""),
+        matchedTermsJson: typeof seg.matchedTermsJson === "string" ? seg.matchedTermsJson : "[]",
+        isStarred: Boolean(seg.isStarred),
+        userNote: String(seg.userNote || ""),
+        translationEngine: String(seg.translationEngine || ""),
+        createdAt: Number.isFinite(Number(seg.createdAt)) ? Number(seg.createdAt) : Date.now(),
+      });
     }
 
     const db = await this.init();
@@ -443,11 +644,11 @@ class ArcFlowStore {
     const tx = db.transaction(storeNames, "readwrite");
     for (const name of storeNames) tx.objectStore(name).clear();
 
-    for (const c of courses) tx.objectStore("courses").put(c);
-    for (const t of terms) tx.objectStore("terms").put(t);
-    for (const f of folders) tx.objectStore("folders").put(f);
-    for (const s of sessions) tx.objectStore("sessions").put(s);
-    for (const seg of segments) tx.objectStore("segments").put(seg);
+    for (const c of cleanCourses) tx.objectStore("courses").put(c);
+    for (const t of cleanTerms) tx.objectStore("terms").put(t);
+    for (const f of cleanFolders) tx.objectStore("folders").put(f);
+    for (const s of cleanSessions) tx.objectStore("sessions").put(s);
+    for (const seg of cleanSegments) tx.objectStore("segments").put(seg);
 
     await new Promise((resolve, reject) => {
       tx.oncomplete = resolve;
@@ -455,16 +656,41 @@ class ArcFlowStore {
     });
 
     if (payload.preferences && typeof payload.preferences === "object") {
-      const { deepgramApiKey, llmApiKey, backupLlmApiKey, ...safePrefs } = payload.preferences;
+      const p = payload.preferences;
+      const existing = loadSettings();
+      const safePrefs = {};
+      if (p.deepgramModel === "nova-3" || p.deepgramModel === "nova-2") {
+        safePrefs.deepgramModel = p.deepgramModel;
+      }
+      if (p.endpointingMs != null) safePrefs.endpointingMs = clampInt(p.endpointingMs, 200, 1500, existing.endpointingMs);
+      if (p.utteranceEndMs != null) safePrefs.utteranceEndMs = clampInt(p.utteranceEndMs, 1000, 3000, existing.utteranceEndMs);
+      if (p.translationMode != null) safePrefs.translationMode = normalizeTranslationMode(p.translationMode);
+      if (typeof p.llmModel === "string" && p.llmModel.trim()) safePrefs.llmModel = p.llmModel.trim();
+      if (typeof p.backupLlmModel === "string" && p.backupLlmModel.trim()) safePrefs.backupLlmModel = p.backupLlmModel.trim();
+      if (typeof p.backupLlmEnabled === "boolean") safePrefs.backupLlmEnabled = p.backupLlmEnabled;
+      if (typeof p.agcEnabled === "boolean") safePrefs.agcEnabled = p.agcEnabled;
+      if (typeof p.darkMode === "boolean") safePrefs.darkMode = p.darkMode;
+      if (typeof p.keepScreenOn === "boolean") safePrefs.keepScreenOn = p.keepScreenOn;
+      if (p.fontSizePx != null) safePrefs.fontSizePx = clampInt(p.fontSizePx, 14, 26, existing.fontSizePx);
+      const rawActiveCid = toPosInt(p.activeCourseId);
+      safePrefs.activeCourseId =
+        rawActiveCid !== null && courseIdMap.has(rawActiveCid) ? courseIdMap.get(rawActiveCid) : cleanCourses[0].id;
+      // Never allow an imported backup to silently repoint an existing API key to a different host
+      if (!existing.llmApiKey?.trim() && isValidHttpsUrl(p.llmBaseUrl)) {
+        safePrefs.llmBaseUrl = p.llmBaseUrl.trim();
+      }
+      if (!existing.backupLlmApiKey?.trim() && isValidHttpsUrl(p.backupLlmBaseUrl)) {
+        safePrefs.backupLlmBaseUrl = p.backupLlmBaseUrl.trim();
+      }
       saveSettings(safePrefs);
     }
 
     return {
-      courses: courses.length,
-      terms: terms.length,
-      folders: folders.length,
-      sessions: sessions.length,
-      segments: segments.length,
+      courses: cleanCourses.length,
+      terms: cleanTerms.length,
+      folders: cleanFolders.length,
+      sessions: cleanSessions.length,
+      segments: cleanSegments.length,
     };
   }
 }

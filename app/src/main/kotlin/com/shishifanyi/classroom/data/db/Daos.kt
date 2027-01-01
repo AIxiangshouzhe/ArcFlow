@@ -156,6 +156,15 @@ interface LectureSessionDao {
     )
     suspend fun updateProgress(id: Long, endedAt: Long?, durationSec: Long, segmentCount: Int)
 
+    @Query(
+        """
+        UPDATE lecture_sessions
+        SET durationSec = :durationSec, segmentCount = :segmentCount
+        WHERE id = :id AND endedAt IS NULL
+        """
+    )
+    suspend fun updateLiveProgress(id: Long, durationSec: Long, segmentCount: Int)
+
     @Query("UPDATE lecture_sessions SET summaryMarkdown = :summary WHERE id = :id")
     suspend fun updateSummary(id: Long, summary: String)
 

@@ -595,10 +595,13 @@ fun WorkspaceDrawerContent(
                     sessionMenuTarget = null
                     exportSessionTarget = session
                 }
-                HorizontalDivider(thickness = 0.8.dp, color = colors.border, modifier = Modifier.padding(vertical = 4.dp))
-                DrawerSheetActionRow(Icons.Outlined.DeleteOutline, "删除", danger = true) {
-                    sessionMenuTarget = null
-                    deleteSessionTarget = session
+                val isLiveSession = (live.isRunning || live.isStarting || live.isStopping) && live.sessionId == session.id
+                if (!isLiveSession) {
+                    HorizontalDivider(thickness = 0.8.dp, color = colors.border, modifier = Modifier.padding(vertical = 4.dp))
+                    DrawerSheetActionRow(Icons.Outlined.DeleteOutline, "删除", danger = true) {
+                        sessionMenuTarget = null
+                        deleteSessionTarget = session
+                    }
                 }
             }
         }

@@ -53,7 +53,8 @@
       return stash(renderTex(tex, false));
     });
 
-    out = out.replace(/(^|[^\\])\$(?!\s)([^$\n]+?)(?<!\s)\$/g, function (match, prefix, tex) {
+    out = out.replace(/(^|[^\\])\$(?!\s)([^$\n]+?)\$/g, function (match, prefix, tex) {
+      if (/\s$/.test(tex)) return match;
       if (/^\d[\d,.\s]*$/.test(tex.trim())) return match;
       return prefix + stash(renderTex(tex, false));
     });
@@ -78,10 +79,26 @@
   function splitTableRow(line) {
     var s = line.trim();
     if (s.charAt(0) === "|") s = s.slice(1);
-    if (s.charAt(s.length - 1) === "|") s = s.slice(0, -1);
-    return s.split("|").map(function (c) {
-      return c.trim();
-    });
+    if (s.charAt(s.length - 1) === "|" && s.slice(-2) !== "\\|") s = s.slice(0, -1);
+    var cells = [];
+    var cur = "";
+    var inMath = false;
+    var inCode = false;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      if (ch === "\\" && i + 1 < s.length) {
+        if (s.charAt(i + 1) === "|") { cur += "|"; i++; continue; }
+        cur += ch + s.charAt(i + 1);
+        i++;
+        continue;
+      }
+      if (ch === "`" && !inMath) { inCode = !inCode; cur += ch; continue; }
+      if (ch === "$" && !inCode) { inMath = !inMath; cur += ch; continue; }
+      if (ch === "|" && !inMath && !inCode) { cells.push(cur.trim()); cur = ""; continue; }
+      cur += ch;
+    }
+    cells.push(cur.trim());
+    return cells;
   }
 
   function renderMarkdownWithMath(markdown) {
@@ -103,11 +120,22 @@
       return stashBlock('<pre class="md-code"><code>' + escapeHtml(body.replace(/\n$/, "")) + "</code></pre>");
     });
 
+    var inlineCodeBackup = [];
+    text = text.replace(/`([^`\n]+)`/g, function (m) {
+      var id = "\u0001IC" + inlineCodeBackup.length + "\u0001";
+      inlineCodeBackup.push(m);
+      return id;
+    });
+
     text = text.replace(/\$\$([\s\S]+?)\$\$/g, function (_, tex) {
       return stashBlock(renderTex(tex, true));
     });
     text = text.replace(/\\\[([\s\S]+?)\\\]/g, function (_, tex) {
       return stashBlock(renderTex(tex, true));
+    });
+
+    text = text.replace(/\u0001IC(\d+)\u0001/g, function (_, idx) {
+      return inlineCodeBackup[Number(idx)] || "";
     });
 
     var lines = text.split("\n");

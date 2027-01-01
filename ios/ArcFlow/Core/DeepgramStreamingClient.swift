@@ -23,6 +23,8 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
     private var socketTask: URLSessionWebSocketTask?
     private var config: DeepgramConfig?
 
+    private let stateLock = NSLock()
+    private var fastOpenTask: URLSessionWebSocketTask?
     private var shouldStayConnected = false
     private var hasConnectedOnce = false
     private var consecutiveInitialFailures = 0
@@ -32,9 +34,22 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
     private var keepAliveTimer: DispatchSourceTimer?
     private var reconnectWorkItem: DispatchWorkItem?
 
-    public var onEvent: ((DeepgramEvent) -> Void)?
-    public var onStateChange: ((ASRConnectionState, String) -> Void)?
-    public var onReconnectReplay: ((_ isReconnect: Bool) -> Data?)?
+    private var _onEvent: (@Sendable (DeepgramEvent) -> Void)?
+    private var _onStateChange: (@Sendable (ASRConnectionState, String) -> Void)?
+    private var _onReconnectReplay: (@Sendable (_ isReconnect: Bool) -> Data?)?
+
+    public var onEvent: (@Sendable (DeepgramEvent) -> Void)? {
+        get { stateLock.withLock { _onEvent } }
+        set { stateLock.withLock { _onEvent = newValue } }
+    }
+    public var onStateChange: (@Sendable (ASRConnectionState, String) -> Void)? {
+        get { stateLock.withLock { _onStateChange } }
+        set { stateLock.withLock { _onStateChange = newValue } }
+    }
+    public var onReconnectReplay: (@Sendable (_ isReconnect: Bool) -> Data?)? {
+        get { stateLock.withLock { _onReconnectReplay } }
+        set { stateLock.withLock { _onReconnectReplay = newValue } }
+    }
 
     public static func authHeaderValue(for rawCredential: String) -> String {
         let trimmed = rawCredential.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -144,12 +159,18 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
     @discardableResult
     public func sendAudio(_ pcmData: Data) -> Bool {
         guard !pcmData.isEmpty else { return false }
-        return queue.sync {
-            guard isSocketOpen, let task = socketTask else { return false }
-            task.send(.data(pcmData)) { _ in }
-            lastAudioSentAt = Date()
-            return true
+        let task = stateLock.withLock { fastOpenTask }
+        guard let task else { return false }
+        task.send(.data(pcmData)) { [weak self] err in
+            guard let self, let err else { return }
+            self.queue.async {
+                self.handleSocketFailureLocked(task: task, error: err)
+            }
         }
+        queue.async { [weak self] in
+            self?.lastAudioSentAt = Date()
+        }
+        return true
     }
 
     public func finalizeAndDisconnect(drainWaitMs: UInt64 = 420) async {
@@ -174,6 +195,7 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
             let task = socketTask
             socketTask = nil
             isSocketOpen = false
+            stateLock.withLock { fastOpenTask = nil }
             if let task {
                 task.send(.string("{\"type\":\"CloseStream\"}")) { _ in }
                 task.cancel(with: .normalClosure, reason: "Session ended".data(using: .utf8))
@@ -182,6 +204,11 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
             urlSession = nil
         }
         onStateChange?(.idle, "未连接")
+        stateLock.withLock {
+            _onEvent = nil
+            _onStateChange = nil
+            _onReconnectReplay = nil
+        }
     }
 
     public func disconnect() {
@@ -195,6 +222,7 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
             let task = self.socketTask
             self.socketTask = nil
             self.isSocketOpen = false
+            self.stateLock.withLock { self.fastOpenTask = nil }
             if let task {
                 task.send(.string("{\"type\":\"Finalize\"}")) { _ in }
                 task.send(.string("{\"type\":\"CloseStream\"}")) { _ in }
@@ -203,6 +231,11 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
             self.urlSession?.invalidateAndCancel()
             self.urlSession = nil
             self.onStateChange?(.idle, "未连接")
+            self.stateLock.withLock {
+                self._onEvent = nil
+                self._onStateChange = nil
+                self._onReconnectReplay = nil
+            }
         }
     }
 
@@ -210,6 +243,7 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
         if let old = socketTask {
             socketTask = nil
             isSocketOpen = false
+            stateLock.withLock { fastOpenTask = nil }
             old.cancel(with: .goingAway, reason: nil)
         }
         urlSession?.invalidateAndCancel()
@@ -262,6 +296,7 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
         consecutiveInitialFailures = 0
         reconnectAttempt = 0
         isSocketOpen = true
+        stateLock.withLock { fastOpenTask = webSocketTask }
         lastAudioSentAt = Date()
         onStateChange?(.connected, "Deepgram 在线")
 
@@ -272,10 +307,14 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         guard webSocketTask === socketTask else { return }
+        socketTask = nil
         isSocketOpen = false
+        stateLock.withLock { fastOpenTask = nil }
         if shouldStayConnected {
             if closeCode == .policyViolation {
                 shouldStayConnected = false
+                keepAliveTimer?.cancel()
+                keepAliveTimer = nil
                 onStateChange?(.error, "Deepgram API Key 无效或无权限")
                 return
             }
@@ -288,8 +327,12 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let wsTask = task as? URLSessionWebSocketTask, wsTask === socketTask else { return }
         if let http = task.response as? HTTPURLResponse, (http.statusCode == 401 || http.statusCode == 403) {
+            socketTask = nil
             isSocketOpen = false
+            stateLock.withLock { fastOpenTask = nil }
             shouldStayConnected = false
+            keepAliveTimer?.cancel()
+            keepAliveTimer = nil
             onStateChange?(.error, "Deepgram API Key 无效或无权限 (HTTP \(http.statusCode))")
             return
         }
@@ -300,10 +343,14 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
 
     private func handleSocketFailureLocked(task: URLSessionWebSocketTask, error: Error) {
         guard task === socketTask else { return }
+        socketTask = nil
         isSocketOpen = false
+        stateLock.withLock { fastOpenTask = nil }
         guard shouldStayConnected else { return }
         if let http = task.response as? HTTPURLResponse, (http.statusCode == 401 || http.statusCode == 403) {
             shouldStayConnected = false
+            keepAliveTimer?.cancel()
+            keepAliveTimer = nil
             onStateChange?(.error, "Deepgram API Key 无效或无权限 (HTTP \(http.statusCode))")
             return
         }
@@ -340,10 +387,10 @@ public final class DeepgramStreamingClient: NSObject, URLSessionWebSocketDelegat
     private func startKeepAliveLocked() {
         keepAliveTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 4, repeating: 4)
+        timer.schedule(deadline: .now() + 3, repeating: 3)
         timer.setEventHandler { [weak self] in
             guard let self, self.shouldStayConnected, self.isSocketOpen, let task = self.socketTask else { return }
-            if Date().timeIntervalSince(self.lastAudioSentAt) >= 7.5 {
+            if Date().timeIntervalSince(self.lastAudioSentAt) >= 4.5 {
                 task.send(.string("{\"type\":\"KeepAlive\"}")) { _ in }
                 self.lastAudioSentAt = Date()
             }

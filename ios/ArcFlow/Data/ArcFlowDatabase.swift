@@ -671,14 +671,18 @@ public actor ArcFlowDatabase {
     public func searchSessionIdsMatching(query: String) throws -> Set<Int64> {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let pattern = "%\(trimmed)%"
+        let escaped = trimmed
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        let pattern = "%\(escaped)%"
         let db = try ensureOpen()
         var stmt: OpaquePointer?
         let sql = """
             SELECT DISTINCT session_id FROM segments
-            WHERE english_text LIKE ? COLLATE NOCASE
-               OR chinese_text LIKE ? COLLATE NOCASE
-               OR user_note LIKE ? COLLATE NOCASE;
+            WHERE english_text LIKE ? ESCAPE '\\' COLLATE NOCASE
+               OR chinese_text LIKE ? ESCAPE '\\' COLLATE NOCASE
+               OR user_note LIKE ? ESCAPE '\\' COLLATE NOCASE;
         """
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw DatabaseError.execFailed(String(cString: sqlite3_errmsg(db)))
@@ -692,6 +696,43 @@ public actor ArcFlowDatabase {
             ids.insert(sqlite3_column_int64(stmt, 0))
         }
         return ids
+    }
+
+    public func updateSegmentTranslation(
+        id: Int64,
+        chineseText: String,
+        matchedTermsJson: String,
+        translationEngine: String
+    ) throws {
+        let db = try ensureOpen()
+        var stmt: OpaquePointer?
+        let sql = "UPDATE segments SET chinese_text=?, matched_terms_json=?, translation_engine=? WHERE id=?;"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw DatabaseError.execFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, chineseText, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, matchedTermsJson, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 3, translationEngine, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_int64(stmt, 4, id)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw DatabaseError.execFailed(String(cString: sqlite3_errmsg(db)))
+        }
+    }
+
+    public func updateSessionSummary(id: Int64, summaryMarkdown: String) throws {
+        let db = try ensureOpen()
+        var stmt: OpaquePointer?
+        let sql = "UPDATE sessions SET summary_markdown=? WHERE id=?;"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw DatabaseError.execFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, summaryMarkdown, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_int64(stmt, 2, id)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw DatabaseError.execFailed(String(cString: sqlite3_errmsg(db)))
+        }
     }
 
     public func updateSegment(_ seg: TranscriptSegment) throws {
@@ -771,28 +812,39 @@ public actor ArcFlowDatabase {
         try exec("BEGIN IMMEDIATE TRANSACTION;")
         do {
             try exec("DELETE FROM segments; DELETE FROM sessions; DELETE FROM folders; DELETE FROM terms; DELETE FROM courses;")
-            for c in payload.data.courses {
-                _ = try insertCourseInternal(id: c.id > 0 ? c.id : nil, name: c.name, domain: c.domain, description: c.description, isGeneral: c.isGeneral, createdAt: c.createdAt)
+            var validFolderIds = Set<Int64>()
+            for f in payload.data.folders where !f.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let fid = try insertFolderInternal(id: f.id > 0 ? f.id : nil, name: f.name.trimmingCharacters(in: .whitespacesAndNewlines), collapsed: f.collapsed, createdAt: f.createdAt)
+                validFolderIds.insert(fid)
             }
-            for t in payload.data.terms {
+            var validCourseIds = Set<Int64>()
+            for c in payload.data.courses where !c.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let cid = try insertCourseInternal(id: c.id > 0 ? c.id : nil, name: c.name.trimmingCharacters(in: .whitespacesAndNewlines), domain: c.domain, description: c.description, isGeneral: c.isGeneral, createdAt: c.createdAt)
+                validCourseIds.insert(cid)
+            }
+            guard let fallbackCourseId = validCourseIds.first else {
+                throw DatabaseError.invalidBackup("备份文件中至少需要包含一个有效课程")
+            }
+            for t in payload.data.terms where validCourseIds.contains(t.courseId) {
                 _ = try insertTermInternal(id: t.id > 0 ? t.id : nil, courseId: t.courseId, englishTerm: t.englishTerm, chineseTranslation: t.chineseTranslation, keepEnglish: t.keepEnglish, boostInAsr: t.boostInAsr, notes: t.notes)
             }
-            for f in payload.data.folders {
-                _ = try insertFolderInternal(id: f.id > 0 ? f.id : nil, name: f.name, collapsed: f.collapsed, createdAt: f.createdAt)
-            }
+            var validSessionIds = Set<Int64>()
             for s in payload.data.sessions {
-                _ = try insertSessionInternal(id: s.id > 0 ? s.id : nil, courseId: s.courseId, courseName: s.courseName, title: s.title, folderId: s.folderId, startedAt: s.startedAt, endedAt: s.endedAt, durationSec: s.durationSec, segmentCount: s.segmentCount, summaryMarkdown: s.summaryMarkdown)
+                let safeCourseId = validCourseIds.contains(s.courseId) ? s.courseId : fallbackCourseId
+                let safeFolderId = s.folderId.flatMap { validFolderIds.contains($0) ? $0 : nil }
+                let sid = try insertSessionInternal(id: s.id > 0 ? s.id : nil, courseId: safeCourseId, courseName: s.courseName, title: s.title, folderId: safeFolderId, startedAt: s.startedAt, endedAt: s.endedAt, durationSec: s.durationSec, segmentCount: s.segmentCount, summaryMarkdown: s.summaryMarkdown)
+                validSessionIds.insert(sid)
             }
-            for seg in payload.data.segments {
+            for seg in payload.data.segments where validSessionIds.contains(seg.sessionId) {
                 _ = try insertSegmentInternal(seg, includeId: seg.id > 0)
             }
             try exec("COMMIT;")
             return BackupImportStats(
-                courses: payload.data.courses.count,
-                terms: payload.data.terms.count,
-                folders: payload.data.folders.count,
-                sessions: payload.data.sessions.count,
-                segments: payload.data.segments.count
+                courses: validCourseIds.count,
+                terms: payload.data.terms.filter { validCourseIds.contains($0.courseId) }.count,
+                folders: validFolderIds.count,
+                sessions: validSessionIds.count,
+                segments: payload.data.segments.filter { validSessionIds.contains($0.sessionId) }.count
             )
         } catch {
             try? exec("ROLLBACK;")

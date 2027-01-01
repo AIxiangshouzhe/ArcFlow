@@ -114,6 +114,7 @@ public final class ArcFlowStore {
     private var liveTimerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var detailLoadTask: Task<Void, Never>?
     private var courseGlossary: [GlossaryTerm] = []
     private var recentTurns: [ConversationTurn] = []
     private var seqCounter: Int = 0
@@ -278,21 +279,25 @@ public final class ArcFlowStore {
         withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
             isSidebarOpen = false
         }
-        Task {
-            await loadDetail(sessionId: sessionId)
+        detailLoadTask?.cancel()
+        detailLoadTask = Task { [weak self] in
+            await self?.loadDetail(sessionId: sessionId)
         }
     }
 
     public func loadDetail(sessionId: Int64) async {
         do {
             guard let sess = try await db.getSession(id: sessionId) else {
+                guard activeView == .detail(sessionId) else { return }
                 activeView = .live
                 detailSession = nil
                 detailSegments = []
                 return
             }
+            let segs = try await db.getSegments(sessionId: sessionId)
+            guard !Task.isCancelled, activeView == .detail(sessionId) else { return }
             detailSession = sess
-            detailSegments = try await db.getSegments(sessionId: sessionId)
+            detailSegments = segs
             if isDetailFindOpen && !detailSearchQuery.isEmpty {
                 recomputeDetailFindMatches()
             }
@@ -425,19 +430,17 @@ public final class ArcFlowStore {
         let keytermItems = KeytermBudgeter.buildQueryItems(courseTerms: courseTerms, generalTerms: generalTerms, model: settings.deepgramModel)
 
         let capturer = AudioCaptureService()
+        let client = DeepgramStreamingClient()
         capturer.agcEnabled = settings.agcEnabled
-        capturer.onFrame = { [weak self] pcmData, rms in
+        capturer.onFrame = { [weak self, weak capturer, weak client] pcmData, rms in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.currentRms = self.isPaused ? 0 : rms
             }
-            if let pcmData, let self {
-                let paused = capturer.isPaused
-                if !paused {
-                    let sent = self.deepgramClient?.sendAudio(pcmData) ?? false
-                    if !sent {
-                        capturer.bufferUnsentFrame(pcmData)
-                    }
+            if let pcmData, let capturer, !capturer.isPaused {
+                let sent = client?.sendAudio(pcmData) ?? false
+                if !sent {
+                    capturer.bufferUnsentFrame(pcmData)
                 }
             }
         }
@@ -489,13 +492,20 @@ public final class ArcFlowStore {
             sessions = try await db.getSessions()
             folders = try await db.getFolders()
         } catch {
-            showToast("创建课堂记录失败：\(error.localizedDescription)")
+            capturer.stop()
+            audioService = nil
+            isRunning = false
+            isPaused = false
+            asrState = .error
+            statusMessage = "创建课堂记录失败：\(error.localizedDescription)"
+            updateIdleTimer()
+            showToast(statusMessage)
+            return
         }
 
         asrState = .connecting
         statusMessage = ""
 
-        let client = DeepgramStreamingClient()
         client.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.handleDeepgramEvent(event)
@@ -508,9 +518,9 @@ public final class ArcFlowStore {
                 self.statusMessage = (st == .error || st == .reconnecting) ? msg : ""
             }
         }
-        client.onReconnectReplay = { [weak self] isReconnect in
-            guard let self, let cap = self.audioService else { return nil }
-            let unsent = cap.drainUnsentAudio()
+        client.onReconnectReplay = { [weak self, weak capturer] isReconnect in
+            guard let capturer else { return nil }
+            let unsent = capturer.drainUnsentAudio()
             if isReconnect {
                 let replayMs = unsent.count / 32
                 Task { @MainActor [weak self] in
@@ -584,7 +594,7 @@ public final class ArcFlowStore {
             persistAndTranslate(flushed)
         }
 
-        // Wait up to 14s for in-flight translations
+        // Wait up to 14s for in-flight translations; cancel any stragglers after timeout
         let pending = Array(inFlightTasks.values)
         if !pending.isEmpty {
             await withTaskGroup(of: Void.self) { group in
@@ -597,6 +607,7 @@ public final class ArcFlowStore {
                 await group.next()
                 group.cancelAll()
             }
+            for t in pending { t.cancel() }
         }
 
         let finalCount = liveSegments.count
@@ -729,14 +740,20 @@ public final class ArcFlowStore {
                 settings: settingsSnap
             )
 
-            seg.chineseText = outcome.chineseText
-            seg.translationEngine = outcome.engineLabel
-            try? await self.db.updateSegment(seg)
+            guard !Task.isCancelled else { return }
+            try? await self.db.updateSegmentTranslation(
+                id: seg.id,
+                chineseText: outcome.chineseText,
+                matchedTermsJson: matchedJson,
+                translationEngine: outcome.engineLabel
+            )
 
             if let idx = self.liveSegments.firstIndex(where: { $0.id == seg.id }) {
-                self.liveSegments[idx] = seg
+                self.liveSegments[idx].chineseText = outcome.chineseText
+                self.liveSegments[idx].translationEngine = outcome.engineLabel
+                self.liveSegments[idx].matchedTermsJson = matchedJson
             }
-            if !outcome.isError && !outcome.chineseText.isEmpty {
+            if !outcome.isError && !outcome.chineseText.isEmpty && self.liveSessionId == sid {
                 self.recentTurns.append(ConversationTurn(english: utterance.text, chinese: outcome.chineseText))
                 if self.recentTurns.count > 4 { self.recentTurns.removeFirst() }
             }
@@ -815,13 +832,27 @@ public final class ArcFlowStore {
             settings: settings
         )
 
-        var updated = seg
-        updated.chineseText = outcome.chineseText
-        updated.translationEngine = outcome.engineLabel
-        updated.matchedTermsJson = matchedJson
-        try? await db.updateSegment(updated)
-        applySegmentUpdateLocally(updated)
+        try? await db.updateSegmentTranslation(
+            id: seg.id,
+            chineseText: outcome.chineseText,
+            matchedTermsJson: matchedJson,
+            translationEngine: outcome.engineLabel
+        )
+        applyTranslationUpdateLocally(id: seg.id, chineseText: outcome.chineseText, engine: outcome.engineLabel, matchedTermsJson: matchedJson)
         showToast("已重译 · \(outcome.engineLabel)")
+    }
+
+    private func applyTranslationUpdateLocally(id: Int64, chineseText: String, engine: String, matchedTermsJson: String) {
+        if let i = liveSegments.firstIndex(where: { $0.id == id }) {
+            liveSegments[i].chineseText = chineseText
+            liveSegments[i].translationEngine = engine
+            liveSegments[i].matchedTermsJson = matchedTermsJson
+        }
+        if let i = detailSegments.firstIndex(where: { $0.id == id }) {
+            detailSegments[i].chineseText = chineseText
+            detailSegments[i].translationEngine = engine
+            detailSegments[i].matchedTermsJson = matchedTermsJson
+        }
     }
 
     private func applySegmentUpdateLocally(_ updated: TranscriptSegment) {
@@ -1041,13 +1072,19 @@ public final class ArcFlowStore {
             )
             if !outcome.isError {
                 okCount += 1
+                let matchedJson = String(data: (try? JSONEncoder().encode(matchRes.matchedTerms)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+                try? await db.updateSegmentTranslation(
+                    id: seg.id,
+                    chineseText: outcome.chineseText,
+                    matchedTermsJson: matchedJson,
+                    translationEngine: outcome.engineLabel
+                )
                 var updated = seg
                 updated.chineseText = outcome.chineseText
                 updated.translationEngine = outcome.engineLabel
-                updated.matchedTermsJson = String(data: (try? JSONEncoder().encode(matchRes.matchedTerms)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
-                try? await db.updateSegment(updated)
+                updated.matchedTermsJson = matchedJson
                 map[seg.id] = updated
-                applySegmentUpdateLocally(updated)
+                applyTranslationUpdateLocally(id: seg.id, chineseText: outcome.chineseText, engine: outcome.engineLabel, matchedTermsJson: matchedJson)
             }
         }
         ArcHaptics.success()
@@ -1064,7 +1101,8 @@ public final class ArcFlowStore {
     }
 
     public func generateSummary() async {
-        guard !isSummaryGenerating, var sess = detailSession else { return }
+        guard !isSummaryGenerating, let sess = detailSession else { return }
+        let targetId = sess.id
         guard settings.hasAnyLlmKey else {
             isSummarySheetPresented = false
             openSettings(pane: .llm)
@@ -1082,9 +1120,10 @@ public final class ArcFlowStore {
                 segments: detailSegments,
                 settings: settings
             )
-            sess.summaryMarkdown = md
-            try await db.updateSession(sess)
-            detailSession = sess
+            try await db.updateSessionSummary(id: targetId, summaryMarkdown: md)
+            if detailSession?.id == targetId {
+                detailSession?.summaryMarkdown = md
+            }
             await reloadAll()
             ArcHaptics.success()
             showToast("AI 总结已生成")
@@ -1094,10 +1133,10 @@ public final class ArcFlowStore {
     }
 
     public func saveSummaryMarkdown(_ markdown: String) async {
-        guard var sess = detailSession else { return }
-        sess.summaryMarkdown = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-        try? await db.updateSession(sess)
-        detailSession = sess
+        guard let sess = detailSession else { return }
+        let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        try? await db.updateSessionSummary(id: sess.id, summaryMarkdown: trimmed)
+        detailSession?.summaryMarkdown = trimmed
         isSummaryEditing = false
         await reloadAll()
         showToast("已保存")
@@ -1175,6 +1214,7 @@ public final class ArcFlowStore {
         if let prefs = payload.preferences {
             updateSettings { $0 = prefs.applying(to: $0) }
         }
+        resetLiveCanvas()
         activeFolderId = nil
         activeView = .live
         detailSession = nil

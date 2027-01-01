@@ -17,18 +17,35 @@ public struct ShieldedText: Sendable {
 }
 
 public enum GlossaryMatcher {
+    private static let cacheLock = NSLock()
+    private static var regexCache: [String: NSRegularExpression] = [:]
+    private static let restoreTokenRegex = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9])ARCX(\\d+)X(?![A-Za-z0-9])", options: [.caseInsensitive])
+    private static let cjkSpaceLeftRegex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5])\\s+([\\u4e00-\\u9fa5（])")
+    private static let cjkSpaceRightRegex = try? NSRegularExpression(pattern: "(）)\\s+([\\u4e00-\\u9fa5])")
+
     private static func isAsciiAlphaNum(_ scalar: UnicodeScalar) -> Bool {
         let v = scalar.value
         return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
     }
 
     private static func boundaryRegex(for term: String) -> NSRegularExpression? {
+        let cacheKey = term.lowercased()
+        if let cached = cacheLock.withLock({ regexCache[cacheKey] }) {
+            return cached
+        }
         let escaped = NSRegularExpression.escapedPattern(for: term)
         let firstAlpha = term.unicodeScalars.first.map(isAsciiAlphaNum) ?? false
         let lastAlpha = term.unicodeScalars.last.map(isAsciiAlphaNum) ?? false
         let prefix = firstAlpha ? "(?<![A-Za-z0-9])" : ""
         let suffix = lastAlpha ? "(?![A-Za-z0-9])" : ""
-        return try? NSRegularExpression(pattern: "\(prefix)\(escaped)\(suffix)", options: [.caseInsensitive])
+        guard let re = try? NSRegularExpression(pattern: "\(prefix)\(escaped)\(suffix)", options: [.caseInsensitive]) else {
+            return nil
+        }
+        cacheLock.withLock {
+            if regexCache.count > 1024 { regexCache.removeAll(keepingCapacity: true) }
+            regexCache[cacheKey] = re
+        }
+        return re
     }
 
     public static func match(text: String, glossary: [GlossaryTerm]) -> GlossaryMatchResult {
@@ -124,9 +141,8 @@ public enum GlossaryMatcher {
             return translated.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         var restoredIds = Set<Int>()
-        let pattern = try! NSRegularExpression(pattern: "\\bARCX(\\d+)X\\b", options: [.caseInsensitive])
         let nsInput = translated as NSString
-        let matches = pattern.matches(in: translated, options: [], range: NSRange(location: 0, length: nsInput.length))
+        let matches = restoreTokenRegex.matches(in: translated, options: [], range: NSRange(location: 0, length: nsInput.length))
 
         var out = ""
         var cursor = 0
@@ -148,10 +164,10 @@ public enum GlossaryMatcher {
         }
 
         // Clean stray spaces around restored Chinese phrases
-        if let re1 = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5])\\s+([\\u4e00-\\u9fa5（])") {
+        if let re1 = cjkSpaceLeftRegex {
             out = re1.stringByReplacingMatches(in: out, range: NSRange(location: 0, length: (out as NSString).length), withTemplate: "$1$2")
         }
-        if let re2 = try? NSRegularExpression(pattern: "(）)\\s+([\\u4e00-\\u9fa5])") {
+        if let re2 = cjkSpaceRightRegex {
             out = re2.stringByReplacingMatches(in: out, range: NSRange(location: 0, length: (out as NSString).length), withTemplate: "$1$2")
         }
         out = out.trimmingCharacters(in: .whitespacesAndNewlines)

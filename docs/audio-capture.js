@@ -99,8 +99,14 @@ export class BrowserAudioCapturer {
       throw new Error("浏览器不支持 Web Audio API");
     }
     this.audioCtx = new AudioCtx();
-    if (this.audioCtx.state === "suspended") {
-      await this.audioCtx.resume();
+    this._onAudioStateChange = () => {
+      if (this.running && document.visibilityState === "visible" && this.audioCtx && this.audioCtx.state !== "running") {
+        this.audioCtx.resume().catch(() => {});
+      }
+    };
+    this.audioCtx.addEventListener("statechange", this._onAudioStateChange);
+    if (this.audioCtx.state !== "running") {
+      await this.audioCtx.resume().catch(() => {});
     }
 
     try {
@@ -129,8 +135,8 @@ export class BrowserAudioCapturer {
       );
     }
 
-    if (this.audioCtx.state === "suspended") {
-      await this.audioCtx.resume();
+    if (this.audioCtx.state !== "running") {
+      await this.audioCtx.resume().catch(() => {});
     }
 
     this.running = true;
@@ -307,6 +313,10 @@ export class BrowserAudioCapturer {
       this.stream = null;
     }
     if (this.audioCtx) {
+      if (this._onAudioStateChange) {
+        this.audioCtx.removeEventListener("statechange", this._onAudioStateChange);
+        this._onAudioStateChange = null;
+      }
       try { await this.audioCtx.close(); } catch {}
       this.audioCtx = null;
     }
