@@ -1,3 +1,4 @@
+import Compression
 import XCTest
 @testable import ArcFlow
 
@@ -231,5 +232,111 @@ final class ArcFlowCoreTests: XCTestCase {
         let txtDoc = try SlideDocumentExtractor.extract(data: Data("\u{FEFF}Hello courseware\nLine two".utf8), fileName: "outline.txt")
         XCTAssertEqual(txtDoc.unitCount, 2)
         XCTAssertFalse(txtDoc.text.hasPrefix("\u{FEFF}"))
+    }
+
+    func testSlideDocumentExtractorHandlesDeflateOver64KBXmlBreaksAndOle2() throws {
+        func appendU16(_ d: inout Data, _ v: UInt16) {
+            var le = v.littleEndian
+            d.append(Data(bytes: &le, count: 2))
+        }
+        func appendU32(_ d: inout Data, _ v: UInt32) {
+            var le = v.littleEndian
+            d.append(Data(bytes: &le, count: 4))
+        }
+        func deflateRaw(_ input: Data) throws -> Data {
+            let srcBytes = [UInt8](input)
+            var dst = [UInt8](repeating: 0, count: srcBytes.count + 1024)
+            let encoded = srcBytes.withUnsafeBytes { srcRaw -> Int in
+                guard let base = srcRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+                return dst.withUnsafeMutableBufferPointer { dstBuf in
+                    compression_encode_buffer(dstBuf.baseAddress!, dstBuf.count, base, srcBytes.count, nil, COMPRESSION_ZLIB)
+                }
+            }
+            XCTAssertGreaterThan(encoded, 0)
+            return Data(dst.prefix(encoded))
+        }
+        func buildDeflatedZip(_ entries: [(String, String, Bool)]) throws -> Data {
+            var body = Data()
+            var cd = Data()
+            for (name, content, zeroUncompSize) in entries {
+                let nameData = Data(name.utf8)
+                let rawData = Data(content.utf8)
+                let compData = try deflateRaw(rawData)
+                let headerUncomp = zeroUncompSize ? UInt32(0) : UInt32(rawData.count)
+                let offset = UInt32(body.count)
+
+                appendU32(&body, 0x04034b50)
+                appendU16(&body, 20)
+                appendU16(&body, 0)
+                appendU16(&body, 8) // deflate
+                appendU16(&body, 0)
+                appendU16(&body, 0)
+                appendU32(&body, 0)
+                appendU32(&body, UInt32(compData.count))
+                appendU32(&body, headerUncomp)
+                appendU16(&body, UInt16(nameData.count))
+                appendU16(&body, 0)
+                body.append(nameData)
+                body.append(compData)
+
+                appendU32(&cd, 0x02014b50)
+                appendU16(&cd, 20)
+                appendU16(&cd, 20)
+                appendU16(&cd, 0)
+                appendU16(&cd, 8) // deflate
+                appendU16(&cd, 0)
+                appendU16(&cd, 0)
+                appendU32(&cd, 0)
+                appendU32(&cd, UInt32(compData.count))
+                appendU32(&cd, headerUncomp)
+                appendU16(&cd, UInt16(nameData.count))
+                appendU16(&cd, 0)
+                appendU16(&cd, 0)
+                appendU16(&cd, 0)
+                appendU16(&cd, 0)
+                appendU32(&cd, 0)
+                appendU32(&cd, offset)
+                cd.append(nameData)
+            }
+            let cdOffset = UInt32(body.count)
+            body.append(cd)
+            appendU32(&body, 0x06054b50)
+            appendU16(&body, 0)
+            appendU16(&body, 0)
+            appendU16(&body, UInt16(entries.count))
+            appendU16(&body, UInt16(entries.count))
+            appendU32(&body, UInt32(cd.count))
+            appendU32(&body, cdOffset)
+            appendU16(&body, 0)
+            return body
+        }
+
+        // > 70 KB DOCX XML with expectedSize == 0 (tests streaming inflate doesn't truncate at 64 KB)
+        let padding = String(repeating: " ", count: 72_000)
+        let bigDocxXml = #"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>StartMarker</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>\#(padding)</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>TailMarker</w:t></w:r><w:txbxContent><w:p><w:r><w:t>NestedBox</w:t></w:r></w:p></w:txbxContent></w:p></w:body></w:document>"#
+        let bigDocx = try buildDeflatedZip([("word/document.xml", bigDocxXml, true)])
+        let docxDoc = try SlideDocumentExtractor.extract(data: bigDocx, fileName: "big.docx")
+        XCTAssertTrue(docxDoc.text.contains("StartMarker"))
+        XCTAssertTrue(docxDoc.text.contains("TailMarker"))
+        XCTAssertEqual(docxDoc.text.components(separatedBy: "NestedBox").count - 1, 1)
+
+        // PPTX <a:br/> and image-only slide speaker notes
+        let slide1 = #"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><a:p><a:r><a:t>SiC</a:t></a:r><a:br/><a:r><a:t>MOSFET</a:t></a:r></a:p></p:cSld></p:sld>"#
+        let note3 = #"<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><a:p><a:r><a:t>IGBT clamping note</a:t></a:r></a:p></p:cSld></p:notes>"#
+        let pptx = try buildDeflatedZip([
+            ("ppt/slides/slide1.xml", slide1, false),
+            ("ppt/notesSlides/notesSlide3.xml", note3, false),
+        ])
+        let pptxDoc = try SlideDocumentExtractor.extract(data: pptx, fileName: "breaks.pptx")
+        XCTAssertFalse(pptxDoc.text.contains("SiCMOSFET"))
+        XCTAssertTrue(pptxDoc.text.contains("SiC\nMOSFET"))
+        XCTAssertTrue(pptxDoc.text.contains("IGBT clamping note"))
+        XCTAssertEqual(pptxDoc.unitCount, 2)
+
+        // OLE2 encrypted Office file
+        let ole2 = Data([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0, 0])
+        XCTAssertThrowsError(try SlideDocumentExtractor.extract(data: ole2, fileName: "locked.pptx")) { err in
+            XCTAssertTrue(err.localizedDescription.contains("已加密"))
+        }
     }
 }

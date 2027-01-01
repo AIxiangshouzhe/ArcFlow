@@ -522,10 +522,18 @@ private struct AiTermExtractSheet: View {
     @State private var selectedIds: Set<Int> = []
 
     private var allowedTypes: [UTType] {
-        var types: [UTType] = [.pdf, .plainText]
-        if let pptx = UTType(filenameExtension: "pptx") { types.append(pptx) }
-        if let docx = UTType(filenameExtension: "docx") { types.append(docx) }
-        if let md = UTType(filenameExtension: "md") { types.append(md) }
+        var types: [UTType] = [.pdf, .text, .plainText, .commaSeparatedText]
+        let identifiers = [
+            "org.openxmlformats.presentationml.presentation",
+            "org.openxmlformats.wordprocessingml.document",
+            "net.daringfireball.markdown",
+        ]
+        for id in identifiers {
+            if let t = UTType(id), !types.contains(t) { types.append(t) }
+        }
+        for ext in ["pptx", "docx", "md", "markdown", "srt"] {
+            if let t = UTType(filenameExtension: ext), !types.contains(t) { types.append(t) }
+        }
         return types
     }
 
@@ -593,7 +601,7 @@ private struct AiTermExtractSheet: View {
                         }
                     }
                     .buttonStyle(.glass)
-                    .disabled(isExtracting || slideText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isExtracting || isParsingFile || slideText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
                 if !extracted.isEmpty {
@@ -642,7 +650,7 @@ private struct AiTermExtractSheet: View {
                             dismiss()
                         }
                     }
-                    .disabled(selectedIds.isEmpty)
+                    .disabled(selectedIds.isEmpty || isExtracting || isParsingFile)
                 }
             }
         }
@@ -666,6 +674,8 @@ private struct AiTermExtractSheet: View {
     private func handleImportedFile(_ url: URL) async {
         isParsingFile = true
         importedFileSummary = ""
+        extracted = []
+        selectedIds = []
         statusText = "正在本地解析课件…"
         defer { isParsingFile = false }
 

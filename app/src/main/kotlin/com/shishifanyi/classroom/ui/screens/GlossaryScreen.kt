@@ -49,11 +49,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
-import com.shishifanyi.classroom.data.slides.SlideDocumentExtractor
-import kotlinx.coroutines.launch
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -63,6 +58,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.shishifanyi.classroom.data.slides.SlideDocumentExtractor
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -740,9 +739,8 @@ private fun AiExtractTermsDialog(
                                         "application/pdf",
                                         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                        "text/plain",
-                                        "text/markdown",
-                                        "*/*"
+                                        "text/*",
+                                        "application/octet-stream"
                                     )
                                 )
                             }
@@ -780,7 +778,23 @@ private fun AiExtractTermsDialog(
                         }
                     }
                 } else {
-                    Text("已提取 ${candidates.size} 条", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("已提取 ${candidates.size} 条", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                        TextButton(
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            onClick = {
+                                candidates = emptyList()
+                                checked = emptySet()
+                                errorMsg = null
+                            }
+                        ) {
+                            Text("重新导入", style = MaterialTheme.typography.labelSmall, color = colors.accent)
+                        }
+                    }
                     LazyColumn(modifier = Modifier.height(220.dp)) {
                         items(candidates.size) { idx ->
                             val item = candidates[idx]
@@ -819,8 +833,12 @@ private fun AiExtractTermsDialog(
                         onExtract(slideText) { res ->
                             res.fold(
                                 onSuccess = { list ->
-                                    candidates = list
-                                    checked = list.indices.toSet()
+                                    if (list.isEmpty()) {
+                                        errorMsg = "未从课件中提取到新的专业术语，请检查文本或换一页试试"
+                                    } else {
+                                        candidates = list
+                                        checked = list.indices.toSet()
+                                    }
                                 },
                                 onFailure = { errorMsg = it.message ?: "提取失败" }
                             )

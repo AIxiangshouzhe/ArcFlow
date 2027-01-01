@@ -37,8 +37,8 @@ data class TranslationOutcome(
 
 @Serializable
 data class ExtractedTermCandidate(
-    val english: String,
-    val chinese: String,
+    val english: String = "",
+    val chinese: String = "",
     val keepEnglish: Boolean = true,
     val notes: String = ""
 )

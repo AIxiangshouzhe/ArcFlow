@@ -474,15 +474,32 @@ public enum SlideDocumentExtractor {
     public static let maxZipEntries = 1000
     public static let maxUncompressedBytes = 20 * 1024 * 1024
 
+    private static let ole2Signature: [UInt8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
+
     public static func extract(from url: URL) throws -> ExtractedSlideDocument {
-        let vals = try? url.resourceValues(forKeys: [.fileSizeKey])
-        if let size = vals?.fileSize, size > maxFileBytes {
-            throw TranslatorError.invalidResponse("课件文件过大（超过 25 MB），请拆分或导出节选后再试")
+        var coordError: NSError?
+        var readResult: Result<Data, Error>?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { coordinatedURL in
+            readResult = Result {
+                let vals = try? coordinatedURL.resourceValues(forKeys: [.fileSizeKey])
+                if let size = vals?.fileSize, size > maxFileBytes {
+                    throw TranslatorError.invalidResponse("课件文件过大（超过 25 MB），请拆分或导出节选后再试")
+                }
+                let data = try Data(contentsOf: coordinatedURL)
+                if data.count > maxFileBytes {
+                    throw TranslatorError.invalidResponse("课件文件过大（超过 25 MB），请拆分或导出节选后再试")
+                }
+                return data
+            }
         }
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if data.count > maxFileBytes {
-            throw TranslatorError.invalidResponse("课件文件过大（超过 25 MB），请拆分或导出节选后再试")
+        if let coordError {
+            throw coordError
         }
+        guard let readResult else {
+            throw TranslatorError.invalidResponse("无法读取所选文件")
+        }
+        let data = try readResult.get()
         return try extract(data: data, fileName: url.lastPathComponent)
     }
 
@@ -498,34 +515,39 @@ public enum SlideDocumentExtractor {
         let raw: String
         let unitCount: Int
         let unitLabel: String
+        let hitLimit: Bool
 
         switch ext {
         case "pdf":
             let res = try extractPdf(data: data)
-            raw = res.0
-            unitCount = res.1
+            raw = res.text
+            unitCount = res.pageCount
             unitLabel = "页"
+            hitLimit = res.hitLimit
         case "pptx":
             let res = try extractPptx(data: data)
-            raw = res.0
-            unitCount = res.1
+            raw = res.text
+            unitCount = res.slideCount
             unitLabel = "页"
+            hitLimit = res.hitLimit
         case "docx":
             let res = try extractDocx(data: data)
             raw = res.0
             unitCount = res.1
             unitLabel = "段"
+            hitLimit = false
         case "txt", "md", "markdown", "srt", "csv":
             let decoded = decodeText(data)
             let stripped = decoded.hasPrefix("\u{FEFF}") ? String(decoded.dropFirst()) : decoded
             raw = stripped
             unitCount = stripped.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
             unitLabel = "行"
+            hitLimit = false
         default:
             throw TranslatorError.invalidResponse("暂不支持此文件格式，请选择 PDF / PPTX / DOCX / TXT / MD")
         }
 
-        let (cleaned, truncated) = cleanAndTruncate(raw)
+        let (cleaned, truncated) = cleanAndTruncate(raw, hitLimit: hitLimit)
         guard !cleaned.isEmpty else {
             if ext == "pdf" {
                 throw TranslatorError.invalidResponse("该 PDF 未包含可提取文字（可能是纯图片扫描件），请转为文字版或复制文本")
@@ -541,7 +563,7 @@ public enum SlideDocumentExtractor {
         return String(data: data, encoding: .isoLatin1) ?? ""
     }
 
-    private static func extractPdf(data: Data) throws -> (String, Int) {
+    private static func extractPdf(data: Data) throws -> (text: String, pageCount: Int, hitLimit: Bool) {
         guard let doc = PDFDocument(data: data) else {
             throw TranslatorError.invalidResponse("无法解析 PDF 文件，可能已损坏")
         }
@@ -549,17 +571,21 @@ public enum SlideDocumentExtractor {
             throw TranslatorError.invalidResponse("该 PDF 已加密，请先解除密码保护后再导入")
         }
         var out = ""
+        var hitLimit = false
         let pageCount = doc.pageCount
         for i in 0..<pageCount {
             if let page = doc.page(at: i), let s = page.string?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
                 out += s + "\n\n"
             }
-            if out.count >= maxExtractedChars { break }
+            if out.count >= maxExtractedChars {
+                if i < pageCount - 1 { hitLimit = true }
+                break
+            }
         }
-        return (out, pageCount)
+        return (out, pageCount, hitLimit)
     }
 
-    private static func extractPptx(data: Data) throws -> (String, Int) {
+    private static func extractPptx(data: Data) throws -> (text: String, slideCount: Int, hitLimit: Bool) {
         let slideRe = try NSRegularExpression(pattern: #"^ppt/slides/slide(\d+)\.xml$"#, options: [.caseInsensitive])
         let noteRe = try NSRegularExpression(pattern: #"^ppt/notesSlides/notesSlide(\d+)\.xml$"#, options: [.caseInsensitive])
         let entries = try readZipEntries(data: data) { name in
@@ -567,7 +593,7 @@ public enum SlideDocumentExtractor {
             return slideRe.firstMatch(in: name, range: r) != nil || noteRe.firstMatch(in: name, range: r) != nil
         }
 
-        var slides: [(Int, String)] = []
+        var slides: [Int: String] = [:]
         var notes: [Int: String] = [:]
         for (name, xmlData) in entries {
             let ns = name as NSString
@@ -575,22 +601,29 @@ public enum SlideDocumentExtractor {
             let parsed = OfficeXmlTextParser.extract(from: xmlData)
             guard !parsed.text.isEmpty else { continue }
             if let m = slideRe.firstMatch(in: name, range: full), let num = Int(ns.substring(with: m.range(at: 1))) {
-                slides.append((num, parsed.text))
+                slides[num] = parsed.text
             } else if let m = noteRe.firstMatch(in: name, range: full), let num = Int(ns.substring(with: m.range(at: 1))) {
                 notes[num] = parsed.text
             }
         }
-        slides.sort { $0.0 < $1.0 }
+        let allNums = Set(slides.keys).union(notes.keys).sorted()
         var out = ""
-        for (num, text) in slides {
-            out += "[Slide \(num)]\n\(text)\n"
+        var hitLimit = false
+        for (idx, num) in allNums.enumerated() {
+            out += "[Slide \(num)]\n"
+            if let body = slides[num], !body.isEmpty {
+                out += "\(body)\n"
+            }
             if let note = notes[num], !note.isEmpty {
                 out += "Notes: \(note)\n"
             }
             out += "\n"
-            if out.count >= maxExtractedChars { break }
+            if out.count >= maxExtractedChars {
+                if idx < allNums.count - 1 { hitLimit = true }
+                break
+            }
         }
-        return (out, slides.count)
+        return (out, allNums.count, hitLimit)
     }
 
     private static func extractDocx(data: Data) throws -> (String, Int) {
@@ -604,8 +637,19 @@ public enum SlideDocumentExtractor {
         return (parsed.text, parsed.paragraphCount)
     }
 
+    private static func isOle2Header(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count >= ole2Signature.count else { return false }
+        for i in 0..<ole2Signature.count {
+            if bytes[i] != ole2Signature[i] { return false }
+        }
+        return true
+    }
+
     private static func readZipEntries(data: Data, matching: (String) -> Bool) throws -> [(String, Data)] {
         let bytes = [UInt8](data)
+        if isOle2Header(bytes) {
+            throw TranslatorError.invalidResponse("该 Office 文档已加密（或为旧版二进制格式），请先解除密码保护或另存为未加密的 .pptx/.docx")
+        }
         guard bytes.count >= 22 else {
             throw TranslatorError.invalidResponse("文件不是有效的 Office ZIP 文档")
         }
@@ -618,54 +662,129 @@ public enum SlideDocumentExtractor {
                 | (UInt32(bytes[offset + 2]) << 16)
                 | (UInt32(bytes[offset + 3]) << 24)
         }
+        func u64(_ offset: Int) -> UInt64 {
+            UInt64(u32(offset)) | (UInt64(u32(offset + 4)) << 32)
+        }
 
         let minPos = max(0, bytes.count - 65557)
         var eocdPos = -1
         var i = bytes.count - 22
         while i >= minPos {
-            if u32(i) == 0x06054b50 { eocdPos = i; break }
+            if u32(i) == 0x06054b50 {
+                let commentLen = Int(u16(i + 20))
+                if i + 22 + commentLen == bytes.count {
+                    eocdPos = i
+                    break
+                }
+            }
             i -= 1
         }
         guard eocdPos >= 0 else {
             throw TranslatorError.invalidResponse("未找到 ZIP 目录索引，文件可能已损坏")
         }
 
-        let totalEntries = Int(u16(eocdPos + 10))
+        var totalEntries = Int(u16(eocdPos + 10))
+        var cdOffset = Int(u32(eocdPos + 16))
+
+        // ZIP64 EOCD Locator (0x07064b50) -> ZIP64 EOCD (0x06064b50)
+        if (totalEntries == 0xFFFF || cdOffset == 0xFFFF_FFFF) && eocdPos >= 20 {
+            let locPos = eocdPos - 20
+            if u32(locPos) == 0x07064b50 {
+                let z64OffVal = u64(locPos + 8)
+                if z64OffVal <= UInt64(Int.max) {
+                    let z64Off = Int(z64OffVal)
+                    if z64Off + 56 <= bytes.count && u32(z64Off) == 0x06064b50 {
+                        let eCount = u64(z64Off + 32)
+                        let cOff = u64(z64Off + 48)
+                        if eCount <= UInt64(Int.max), cOff <= UInt64(Int.max) {
+                            totalEntries = Int(eCount)
+                            cdOffset = Int(cOff)
+                        }
+                    }
+                }
+            }
+        }
+
         guard totalEntries <= maxZipEntries else {
             throw TranslatorError.invalidResponse("课件压缩包条目过多，无法安全解析")
         }
-        var pos = Int(u32(eocdPos + 16))
+        var pos = cdOffset
         var results: [(String, Data)] = []
         var totalOut = 0
 
         for _ in 0..<totalEntries {
             guard pos + 46 <= bytes.count, u32(pos) == 0x02014b50 else { break }
+            let flags = u16(pos + 8)
             let method = u16(pos + 10)
-            let compSize = Int(u32(pos + 20))
-            let uncompSize = Int(u32(pos + 24))
+            var compSize = UInt64(u32(pos + 20))
+            var uncompSize = UInt64(u32(pos + 24))
             let nameLen = Int(u16(pos + 28))
             let extraLen = Int(u16(pos + 30))
             let commentLen = Int(u16(pos + 32))
-            let localOff = Int(u32(pos + 42))
+            var localOff = UInt64(u32(pos + 42))
 
-            guard pos + 46 + nameLen <= bytes.count else { break }
-            let nameData = Data(bytes[(pos + 46)..<(pos + 46 + nameLen)])
+            let nameStart = pos + 46
+            guard nameStart + nameLen <= bytes.count else { break }
+            let nameData = Data(bytes[nameStart..<(nameStart + nameLen)])
             let name = (String(data: nameData, encoding: .utf8) ?? "").replacingOccurrences(of: "\\", with: "/")
+
+            let extraStart = nameStart + nameLen
+            let extraEnd = min(bytes.count, extraStart + extraLen)
+            if uncompSize == 0xFFFF_FFFF || compSize == 0xFFFF_FFFF || localOff == 0xFFFF_FFFF {
+                var ex = extraStart
+                while ex + 4 <= extraEnd {
+                    let headerId = u16(ex)
+                    let dataSize = Int(u16(ex + 2))
+                    let fieldEnd = ex + 4 + dataSize
+                    if fieldEnd > extraEnd { break }
+                    if headerId == 0x0001 {
+                        var zpos = ex + 4
+                        if uncompSize == 0xFFFF_FFFF && zpos + 8 <= fieldEnd {
+                            uncompSize = u64(zpos)
+                            zpos += 8
+                        }
+                        if compSize == 0xFFFF_FFFF && zpos + 8 <= fieldEnd {
+                            compSize = u64(zpos)
+                            zpos += 8
+                        }
+                        if localOff == 0xFFFF_FFFF && zpos + 8 <= fieldEnd {
+                            localOff = u64(zpos)
+                        }
+                        break
+                    }
+                    ex = fieldEnd
+                }
+            }
+
             pos += 46 + nameLen + extraLen + commentLen
 
             guard matching(name) else { continue }
-            guard localOff + 30 <= bytes.count, u32(localOff) == 0x04034b50 else { continue }
-            let lNameLen = Int(u16(localOff + 26))
-            let lExtraLen = Int(u16(localOff + 28))
-            let dataStart = localOff + 30 + lNameLen + lExtraLen
-            let dataEnd = dataStart + compSize
+            if (flags & 0x0001) != 0 {
+                throw TranslatorError.invalidResponse("该 Office 文档已加密，请先解除密码保护后再导入")
+            }
+            guard localOff <= UInt64(Int.max), compSize <= UInt64(Int.max) else { continue }
+            let localOffsetInt = Int(localOff)
+            let compSizeInt = Int(compSize)
+            guard localOffsetInt + 30 <= bytes.count, u32(localOffsetInt) == 0x04034b50 else { continue }
+            let lNameLen = Int(u16(localOffsetInt + 26))
+            let lExtraLen = Int(u16(localOffsetInt + 28))
+            let dataStart = localOffsetInt + 30 + lNameLen + lExtraLen
+            let dataEnd = dataStart + compSizeInt
             guard dataEnd <= bytes.count else { continue }
+
+            let remaining = maxUncompressedBytes - totalOut
+            guard remaining > 0 else {
+                throw TranslatorError.invalidResponse("课件解压后体积过大（超过 20 MB），请拆分后再试")
+            }
 
             let payload: Data
             if method == 0 {
+                guard compSizeInt <= remaining else {
+                    throw TranslatorError.invalidResponse("课件解压后体积过大（超过 20 MB），请拆分后再试")
+                }
                 payload = Data(bytes[dataStart..<dataEnd])
             } else if method == 8 {
-                payload = try inflateRawDeflate(bytes: bytes, start: dataStart, length: compSize, expectedSize: uncompSize)
+                payload = try inflateRawDeflate(bytes: bytes, start: dataStart, length: compSizeInt, maxOutputBytes: remaining)
             } else {
                 throw TranslatorError.invalidResponse("不支持的 ZIP 压缩方式 (\(method))")
             }
@@ -679,29 +798,60 @@ public enum SlideDocumentExtractor {
         return results
     }
 
-    private static func inflateRawDeflate(bytes: [UInt8], start: Int, length: Int, expectedSize: Int) throws -> Data {
-        let cap = min(max(expectedSize, 65_536), maxUncompressedBytes)
-        var dst = [UInt8](repeating: 0, count: cap)
-        let decodedSize = bytes.withUnsafeBytes { srcRaw -> Int in
-            guard let base = srcRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
-            return dst.withUnsafeMutableBufferPointer { dstBuf in
-                compression_decode_buffer(
-                    dstBuf.baseAddress!,
-                    dstBuf.count,
-                    base.advanced(by: start),
-                    length,
-                    nil,
-                    COMPRESSION_ZLIB
+    private static func inflateRawDeflate(bytes: [UInt8], start: Int, length: Int, maxOutputBytes: Int) throws -> Data {
+        if length == 0 { return Data() }
+        let scratchSize = 65_536
+        var scratch = [UInt8](repeating: 0, count: scratchSize)
+        var output = Data()
+
+        try bytes.withUnsafeBytes { srcRaw in
+            guard let srcBase = srcRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                throw TranslatorError.invalidResponse("解压 Office 文档内容失败")
+            }
+            try scratch.withUnsafeMutableBufferPointer { dstBuf in
+                guard let dstBase = dstBuf.baseAddress else {
+                    throw TranslatorError.invalidResponse("解压 Office 文档内容失败")
+                }
+                var stream = compression_stream(
+                    dst_ptr: dstBase,
+                    dst_size: 0,
+                    src_ptr: srcBase.advanced(by: start),
+                    src_size: 0,
+                    state: nil
                 )
+                let initStatus = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+                guard initStatus != COMPRESSION_STATUS_ERROR else {
+                    throw TranslatorError.invalidResponse("解压 Office 文档内容失败")
+                }
+                defer { compression_stream_destroy(&stream) }
+
+                stream.src_ptr = srcBase.advanced(by: start)
+                stream.src_size = length
+
+                while true {
+                    stream.dst_ptr = dstBase
+                    stream.dst_size = scratchSize
+                    let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                    let produced = scratchSize - stream.dst_size
+                    if produced > 0 {
+                        if output.count + produced > maxOutputBytes {
+                            throw TranslatorError.invalidResponse("课件解压后体积过大（超过 20 MB），请拆分后再试")
+                        }
+                        output.append(dstBase, count: produced)
+                    }
+                    if status == COMPRESSION_STATUS_END {
+                        break
+                    }
+                    if status == COMPRESSION_STATUS_ERROR || (produced == 0 && stream.src_size == 0) {
+                        throw TranslatorError.invalidResponse("解压 Office 文档内容失败")
+                    }
+                }
             }
         }
-        guard decodedSize > 0 else {
-            throw TranslatorError.invalidResponse("解压 Office 文档内容失败")
-        }
-        return Data(dst.prefix(decodedSize))
+        return output
     }
 
-    private static func cleanAndTruncate(_ raw: String) -> (String, Bool) {
+    private static func cleanAndTruncate(_ raw: String, hitLimit: Bool = false) -> (String, Bool) {
         let norm = raw
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -711,13 +861,14 @@ public enum SlideDocumentExtractor {
         if norm.count > maxExtractedChars {
             return (String(norm.prefix(maxExtractedChars)).trimmingCharacters(in: .whitespacesAndNewlines), true)
         }
-        return (norm, false)
+        return (norm, hitLimit)
     }
 }
 
 private final class OfficeXmlTextParser: NSObject, XMLParserDelegate {
     private var inTextElement = false
-    private var currentParagraph = ""
+    private var paragraphStack: [String] = []
+    private var looseText = ""
     private var paragraphs: [String] = []
 
     static func extract(from data: Data) -> (text: String, paragraphCount: Int) {
@@ -726,9 +877,23 @@ private final class OfficeXmlTextParser: NSObject, XMLParserDelegate {
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
         parser.parse()
-        let flushed = delegate.currentParagraph.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !flushed.isEmpty { delegate.paragraphs.append(flushed) }
-        return (delegate.paragraphs.joined(separator: "\n"), delegate.paragraphs.count)
+        while let leftover = delegate.paragraphStack.popLast() {
+            let trimmed = leftover.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { delegate.paragraphs.append(trimmed) }
+        }
+        if !delegate.paragraphs.isEmpty {
+            return (delegate.paragraphs.joined(separator: "\n"), delegate.paragraphs.count)
+        }
+        let fallback = delegate.looseText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (fallback, fallback.isEmpty ? 0 : 1)
+    }
+
+    private func appendFragment(_ s: String) {
+        if !paragraphStack.isEmpty {
+            paragraphStack[paragraphStack.count - 1] += s
+        } else {
+            looseText += s
+        }
     }
 
     private static func localName(_ elementName: String) -> String {
@@ -741,15 +906,19 @@ private final class OfficeXmlTextParser: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
         let local = Self.localName(elementName)
         if local == "p" {
-            currentParagraph = ""
+            paragraphStack.append("")
         } else if local == "t" {
             inTextElement = true
+        } else if local == "br" || local == "cr" {
+            appendFragment("\n")
+        } else if local == "tab" {
+            appendFragment(" ")
         }
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         if inTextElement {
-            currentParagraph += string
+            appendFragment(string)
         }
     }
 
@@ -758,11 +927,12 @@ private final class OfficeXmlTextParser: NSObject, XMLParserDelegate {
         if local == "t" {
             inTextElement = false
         } else if local == "p" {
-            let trimmed = currentParagraph.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                paragraphs.append(trimmed)
+            if let finished = paragraphStack.popLast() {
+                let trimmed = finished.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    paragraphs.append(trimmed)
+                }
             }
-            currentParagraph = ""
         }
     }
 }

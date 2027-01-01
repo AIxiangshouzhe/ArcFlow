@@ -2271,17 +2271,33 @@ function openAiExtractModal() {
   `;
   let extracted = [];
   let isBusy = false;
+  let dragDepth = 0;
 
   const fileInput = wrap.querySelector("#slideFileInput");
   const pickBtn = wrap.querySelector("#btnPickSlideFile");
   const badge = wrap.querySelector("#slideFileBadge");
   const inputEl = wrap.querySelector("#slideInput");
   const status = wrap.querySelector("#extractStatus");
+  const resultsEl = wrap.querySelector("#extractResults");
+
+  const setBusy = (flag) => {
+    isBusy = flag;
+    pickBtn.disabled = flag;
+    const footer = $("modalFooter");
+    if (footer) {
+      footer.querySelectorAll("button").forEach((btn) => {
+        if (btn.textContent === "提取" || btn.textContent === "添加选中") {
+          btn.disabled = flag;
+        }
+      });
+    }
+  };
 
   const handleFile = async (file) => {
     if (!file || isBusy) return;
-    isBusy = true;
-    pickBtn.disabled = true;
+    extracted = [];
+    resultsEl.innerHTML = "";
+    setBusy(true);
     pickBtn.textContent = "解析中…";
     status.textContent = "正在本地解析课件…";
     badge.classList.add("hidden");
@@ -2295,8 +2311,7 @@ function openAiExtractModal() {
     } catch (err) {
       status.textContent = `解析失败：${err.message}`;
     } finally {
-      isBusy = false;
-      pickBtn.disabled = false;
+      setBusy(false);
       pickBtn.textContent = "导入课件文件";
     }
   };
@@ -2309,15 +2324,23 @@ function openAiExtractModal() {
     const f = fileInput.files?.[0];
     if (f) handleFile(f);
   };
-  wrap.addEventListener("dragover", (ev) => {
+  wrap.addEventListener("dragenter", (ev) => {
     ev.preventDefault();
+    dragDepth++;
     wrap.classList.add("slide-drop-active");
   });
+  wrap.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+  });
   wrap.addEventListener("dragleave", () => {
-    wrap.classList.remove("slide-drop-active");
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      wrap.classList.remove("slide-drop-active");
+    }
   });
   wrap.addEventListener("drop", (ev) => {
     ev.preventDefault();
+    dragDepth = 0;
     wrap.classList.remove("slide-drop-active");
     const f = ev.dataTransfer?.files?.[0];
     if (f) handleFile(f);
@@ -2327,8 +2350,7 @@ function openAiExtractModal() {
     if (isBusy) return;
     const text = inputEl.value.trim();
     if (!text) return showToast("请先导入课件文件或粘贴文本");
-    isBusy = true;
-    pickBtn.disabled = true;
+    setBusy(true);
     status.textContent = "提取中…";
     try {
       extracted = await extractTermsWithFailover({
@@ -2337,7 +2359,7 @@ function openAiExtractModal() {
         settings: state.settings,
       });
       status.textContent = `已提取 ${extracted.length} 条`;
-      wrap.querySelector("#extractResults").innerHTML = extracted
+      resultsEl.innerHTML = extracted
         .map(
           (t, i) => `
           <label class="extract-item">
@@ -2353,8 +2375,7 @@ function openAiExtractModal() {
     } catch (err) {
       status.textContent = `失败：${err.message}`;
     } finally {
-      isBusy = false;
-      pickBtn.disabled = false;
+      setBusy(false);
     }
   };
 
