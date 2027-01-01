@@ -6,7 +6,7 @@ plugins {
 }
 
 base {
-    archivesName.set("ArcFlow-v1.1.2")
+    archivesName.set("ArcFlow-v1.1.3")
 }
 
 android {
@@ -17,8 +17,8 @@ android {
         applicationId = "com.shishifanyi.classroom"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 5
+        versionName = "1.1.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
