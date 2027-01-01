@@ -17,8 +17,23 @@ public struct ShieldedText: Sendable {
 }
 
 public enum GlossaryMatcher {
-    private static let cacheLock = NSLock()
-    private static var regexCache: [String: NSRegularExpression] = [:]
+    private final class RegexCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [String: NSRegularExpression] = [:]
+
+        func regex(for key: String) -> NSRegularExpression? {
+            lock.withLock { storage[key] }
+        }
+
+        func store(_ regex: NSRegularExpression, for key: String) {
+            lock.withLock {
+                if storage.count > 1024 { storage.removeAll(keepingCapacity: true) }
+                storage[key] = regex
+            }
+        }
+    }
+
+    private static let regexCache = RegexCache()
     private static let restoreTokenRegex = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9])ARCX(\\d+)X(?![A-Za-z0-9])", options: [.caseInsensitive])
     private static let cjkSpaceLeftRegex = try? NSRegularExpression(pattern: "([\\u4e00-\\u9fa5])\\s+([\\u4e00-\\u9fa5（])")
     private static let cjkSpaceRightRegex = try? NSRegularExpression(pattern: "(）)\\s+([\\u4e00-\\u9fa5])")
@@ -30,7 +45,7 @@ public enum GlossaryMatcher {
 
     private static func boundaryRegex(for term: String) -> NSRegularExpression? {
         let cacheKey = term.lowercased()
-        if let cached = cacheLock.withLock({ regexCache[cacheKey] }) {
+        if let cached = regexCache.regex(for: cacheKey) {
             return cached
         }
         let escaped = NSRegularExpression.escapedPattern(for: term)
@@ -41,10 +56,7 @@ public enum GlossaryMatcher {
         guard let re = try? NSRegularExpression(pattern: "\(prefix)\(escaped)\(suffix)", options: [.caseInsensitive]) else {
             return nil
         }
-        cacheLock.withLock {
-            if regexCache.count > 1024 { regexCache.removeAll(keepingCapacity: true) }
-            regexCache[cacheKey] = re
-        }
+        regexCache.store(re, for: cacheKey)
         return re
     }
 

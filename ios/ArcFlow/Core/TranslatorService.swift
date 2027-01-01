@@ -477,6 +477,21 @@ public enum SlideDocumentExtractor {
     private static let ole2Signature: [UInt8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
 
     public static func extract(from url: URL) throws -> ExtractedSlideDocument {
+        // Prefer direct read for local sandbox copies (e.g. from `UIDocumentPickerViewController(..., asCopy: true)`)
+        // to avoid NSFileCoordinator / FileProvider failures under personal or ad-hoc certificate signing.
+        if FileManager.default.isReadableFile(atPath: url.path) {
+            let vals = try? url.resourceValues(forKeys: [.fileSizeKey])
+            if let size = vals?.fileSize, size > maxFileBytes {
+                throw TranslatorError.invalidResponse("课件文件过大（超过 25 MB），请拆分或导出节选后再试")
+            }
+            if let data = try? Data(contentsOf: url) {
+                if data.count > maxFileBytes {
+                    throw TranslatorError.invalidResponse("课件文件过大（超过 25 MB），请拆分或导出节选后再试")
+                }
+                return try extract(data: data, fileName: url.lastPathComponent)
+            }
+        }
+
         var coordError: NSError?
         var readResult: Result<Data, Error>?
         let coordinator = NSFileCoordinator()

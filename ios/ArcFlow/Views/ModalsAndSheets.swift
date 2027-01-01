@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - Term Definition Sheet
 
@@ -298,4 +299,52 @@ public struct ShareActivityView: UIViewControllerRepresentable {
     }
 
     public func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - Native UIDocumentPickerViewController Wrapper (asCopy: true)
+
+public struct DocumentCopyPicker: UIViewControllerRepresentable {
+    public let contentTypes: [UTType]
+    public let onCompletion: (URL?) -> Void
+
+    public init(
+        contentTypes: [UTType] = [.data],
+        onCompletion: @escaping (URL?) -> Void
+    ) {
+        self.contentTypes = contentTypes
+        self.onCompletion = onCompletion
+    }
+
+    public func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        // Using `asCopy: true` copies the selected file into this app's sandbox temporary inbox
+        // before returning, avoiding security-scoped bookmark & FileProvider failures under
+        // sideloaded / personal certificate signing. Using `[.data]` also ensures files from
+        // third-party providers reported as generic data remain selectable.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    public func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(onCompletion: onCompletion)
+    }
+
+    public final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let onCompletion: (URL?) -> Void
+
+        init(onCompletion: @escaping (URL?) -> Void) {
+            self.onCompletion = onCompletion
+        }
+
+        public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onCompletion(urls.first)
+        }
+
+        public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onCompletion(nil)
+        }
+    }
 }
