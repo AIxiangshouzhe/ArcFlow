@@ -1,7 +1,7 @@
 {
   "name": "声弧 · ArcFlow",
   "short_name": "声弧",
-  "description": "专为电气工程与电动汽车 (EE & EV) 长时间英文课堂打造的实时英译中同传 PWA",
+  "description": "面向全学科长时间英文课堂与学术讲座的实时英译中同传 PWA",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

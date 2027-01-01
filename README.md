@@ -13,9 +13,6 @@
   <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases">
     <img src="https://img.shields.io/github/downloads/AIxiangshouzhe/ArcFlow/total?style=flat-square&color=2563eb&label=Downloads" alt="Downloads" />
   </a>
-  <a href="https://github.com/AIxiangshouzhe/ArcFlow/actions">
-    <img src="https://img.shields.io/github/actions/workflow/status/AIxiangshouzhe/ArcFlow/build-ios-ipa.yml?style=flat-square&label=iOS%20CI" alt="iOS CI" />
-  </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/iOS-26.0%2B-000000?style=flat-square&logo=apple&logoColor=white" alt="iOS 26.0+" />
   <img src="https://img.shields.io/badge/Web-PWA-38BDF8?style=flat-square&logo=safari&logoColor=white" alt="Web PWA" />
@@ -25,11 +22,11 @@
 </p>
 
 <p>
-  <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.1/ArcFlow-v1.1.1-debug.apk">
-    <img src="https://img.shields.io/badge/Android%20APK-v1.1.1%20下载-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="下载 Android APK" />
+  <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.2/ArcFlow-v1.1.2-debug.apk">
+    <img src="https://img.shields.io/badge/Android%20APK-v1.1.2%20下载-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="下载 Android APK" />
   </a>
-  <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.1/ArcFlow-v1.1.1-unsigned.ipa">
-    <img src="https://img.shields.io/badge/iOS%20IPA-v1.1.1%20下载-111827?style=for-the-badge&logo=apple&logoColor=white" alt="下载 iOS IPA" />
+  <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.2/ArcFlow-v1.1.2-unsigned.ipa">
+    <img src="https://img.shields.io/badge/iOS%20IPA-v1.1.2%20下载-111827?style=for-the-badge&logo=apple&logoColor=white" alt="下载 iOS IPA" />
   </a>
   <a href="https://aixiangshouzhe.github.io/ArcFlow/">
     <img src="https://img.shields.io/badge/Web%20%2F%20PWA-在线直接使用-2563EB?style=for-the-badge&logo=googlechrome&logoColor=white" alt="在线打开 Web PWA" />
@@ -109,7 +106,7 @@
     <td width="50%" valign="top">
       <h3>📚 全学科自定义术语库与双层保护</h3>
       <ul>
-        <li>自由新建任意学科课程与术语库，支持 <b>PPT / 课件 AI 一键提取专业词汇</b>与 CSV 批量导入（内置示例词库，开箱即可体验）</li>
+        <li>自由新建任意学科课程与术语库，支持直接导入 <b>PDF / PPTX / DOCX / TXT / MD</b> 课件进行 AI 一键提取专业词汇，及 CSV 批量导入（内置示例词库，开箱即可体验）</li>
         <li>ASR 层热词预算严格控制在 <b>350 est. tokens</b> 内（低于官方 500 上限），专业名词识别更准确</li>
         <li>免 Key 直译兜底采用 <code>ARCX0X</code> 行内占位符保护，专业词自然嵌回译文</li>
       </ul>
@@ -125,7 +122,7 @@
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>📚 v1.1.0 极简工作台与纯离线复盘</h3>
+      <h3>📚 极简工作台与纯离线复盘</h3>
       <ul>
         <li>侧边抽屉 / 可折叠双栏布局、浮动控制坞、时间轴双语流与深浅主题切换</li>
         <li><b>课程文件夹归档</b>（安全删除保留记录）、课内全文搜索、行内点状术语点击查词与后台 AI 自动命名</li>
@@ -159,7 +156,7 @@ flowchart LR
 
 ### Android 客户端（Android 8.0+）
 
-1. 下载最新预编译安装包：**[`ArcFlow-v1.1.1-debug.apk`](https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.1/ArcFlow-v1.1.1-debug.apk)**（或在 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 查看校验值）。
+1. 下载最新预编译安装包：**[`ArcFlow-v1.1.2-debug.apk`](https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.2/ArcFlow-v1.1.2-debug.apk)**（或在 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 查看校验值）。
 2. 拷贝到手机点击安装；若系统提示“未知来源应用”，允许安装即可。
 
 > [!TIP]
@@ -179,9 +176,9 @@ flowchart LR
 <details open>
 <summary><b>方案 A：原生 iOS App（SwiftUI · Liquid Glass，支持后台录音）</b></summary>
 
-1. **下载安装包**：前往 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 下载 **`ArcFlow-v1.1.1-unsigned.ipa`**（[直链下载](https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.1/ArcFlow-v1.1.1-unsigned.ipa)）。
+1. **下载安装包**：前往 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 下载 **`ArcFlow-v1.1.2-unsigned.ipa`**（[直链下载](https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.2/ArcFlow-v1.1.2-unsigned.ipa)）。
 2. **签名侧载安装（任选一种工具）**：
-   - **Sideloadly（Windows / macOS，上手最快）**：安装 [Sideloadly](https://sideloadly.io/) → 数据线连接 iPhone → 拖入 `ArcFlow-v1.1.1-unsigned.ipa` → 填入 Apple ID 点击 **Start** 自动签名安装。
+   - **Sideloadly（Windows / macOS，上手最快）**：安装 [Sideloadly](https://sideloadly.io/) → 数据线连接 iPhone → 拖入 `ArcFlow-v1.1.2-unsigned.ipa` → 填入 Apple ID 点击 **Start** 自动签名安装。
    - **SideStore / AltStore（推荐长期使用）**：配置好 [SideStore](https://sidestore.io/)（支持手机端 Wi-Fi 自动续签）或 [AltStore](https://altstore.io/) → 在「My Apps」点击 `+` 导入 `.ipa` 安装。
    - **爱思助手 / 巨魔（TrollStore）等**：同样支持直接导入未签名 `.ipa` 进行签名或免签安装。
 3. **首次打开前信任证书与开发者模式**：
@@ -222,7 +219,7 @@ flowchart LR
 <details>
 <summary><b>🎓 课堂实战技巧</b></summary>
 
-- **全学科课前建词库**：在 **「术语库」** 新建任意专业课程，点击 **「课件 AI 提取」** 粘贴英文 PPT / 讲义文本（或导入 CSV），一键生成本课程专属热词表。
+- **全学科课前建词库**：在 **「术语库」** 新建任意专业课程，点击 **「AI 提取」** 直接导入英文 **PDF / PPTX / DOCX / TXT / MD** 课件文件（或粘贴讲义文本 / CSV），一键生成本课程专属热词表。
 - **后排收音优化**：确认「设置」中已开启 **「教室远场自动增益（AGC）」**，手机麦克风朝向讲台方向放置。
 - **快捷键（Web / 桌面端）**：`⌘/Ctrl + B` 折叠侧栏 · `⌘/Ctrl + ,` 打开设置 · `⌘/Ctrl + F` 课内检索 · `⌘/Ctrl + K` 实时标重点 · `⌘/Ctrl + .` 暂停 / 继续同传。
 - **数据安全迁移**：在 **「设置 → 通用」** 一键导出 / 导入 `arcflow-backup` v2 JSON（默认不包含任何 API Key，可安心跨设备同步）。
@@ -242,8 +239,7 @@ ArcFlow/
 ├── ios/                         # 原生 iOS 客户端（SwiftUI + iOS 26 Liquid Glass + SQLite3 WAL）
 │   └── build_unsigned_ipa.sh    # macOS 免签名团队一键打包 Release .ipa 脚本
 ├── docs/                        # Web / PWA 前端（GitHub Pages 部署，含离线 KaTeX）
-├── assets/                      # README 品牌图标与双主题预览截图
-└── .github/workflows/           # macos-26 自动编译未签名 iOS IPA 工作流
+└── assets/                      # README 品牌图标与双主题预览截图
 ```
 
 **Android 编译与单元测试（Windows / macOS / Linux）**：
@@ -263,5 +259,5 @@ bash ios/build_unsigned_ipa.sh
 
 ## 致谢与开源协议
 
-- 感谢 [@SkyImplied](https://github.com/SkyImplied) 贡献极简工作台、课程文件夹、纯离线 KaTeX 总结、跨端备份及原生 iOS 26 客户端（PR #1、PR #2、PR #3）。
+- 感谢 [@SkyImplied](https://github.com/SkyImplied) 贡献极简工作台、课程文件夹、纯离线 KaTeX 总结、跨端备份、原生 iOS 26 客户端及真机文件导入修复（PR #1、PR #2、PR #3、PR #5）。
 - 本项目基于 [MIT License](LICENSE) 开源。如果这个项目对你的课堂有帮助，欢迎点亮右上角的 **Star** ⭐。
