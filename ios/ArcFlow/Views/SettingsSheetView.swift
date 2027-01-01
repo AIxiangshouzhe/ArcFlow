@@ -59,25 +59,23 @@ public struct SettingsSheetView: View {
                 }
             }
         }
-        .fileImporter(
-            isPresented: $isImporterPresented,
-            allowedContentTypes: [.json],
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                do {
-                    let data = try Data(contentsOf: url)
-                    pendingImportData = data
-                    isImportConfirmPresented = true
-                } catch {
-                    store.showToast("读取备份失败：\(error.localizedDescription)")
+        .sheet(isPresented: $isImporterPresented) {
+            DocumentCopyPicker(contentTypes: [.data]) { url in
+                isImporterPresented = false
+                guard let url else { return }
+                Task {
+                    do {
+                        let data = try await Task.detached(priority: .userInitiated) {
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            return try Data(contentsOf: url)
+                        }.value
+                        pendingImportData = data
+                        isImportConfirmPresented = true
+                    } catch {
+                        store.showToast("读取备份失败：\(error.localizedDescription)")
+                    }
                 }
-            case .failure(let err):
-                store.showToast("选择文件失败：\(err.localizedDescription)")
             }
         }
         .alert("确认导入备份？", isPresented: $isImportConfirmPresented) {

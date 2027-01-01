@@ -521,22 +521,6 @@ private struct AiTermExtractSheet: View {
     @State private var extracted: [GlossaryTerm] = []
     @State private var selectedIds: Set<Int> = []
 
-    private var allowedTypes: [UTType] {
-        var types: [UTType] = [.pdf, .text, .plainText, .commaSeparatedText]
-        let identifiers = [
-            "org.openxmlformats.presentationml.presentation",
-            "org.openxmlformats.wordprocessingml.document",
-            "net.daringfireball.markdown",
-        ]
-        for id in identifiers {
-            if let t = UTType(id), !types.contains(t) { types.append(t) }
-        }
-        for ext in ["pptx", "docx", "md", "markdown", "srt"] {
-            if let t = UTType(filenameExtension: ext), !types.contains(t) { types.append(t) }
-        }
-        return types
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
@@ -656,17 +640,11 @@ private struct AiTermExtractSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .fileImporter(
-            isPresented: $isFileImporterPresented,
-            allowedContentTypes: allowedTypes,
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
+        .sheet(isPresented: $isFileImporterPresented) {
+            DocumentCopyPicker(contentTypes: [.data]) { url in
+                isFileImporterPresented = false
+                guard let url else { return }
                 Task { await handleImportedFile(url) }
-            case .failure(let err):
-                statusText = "选择文件失败：\(err.localizedDescription)"
             }
         }
     }
