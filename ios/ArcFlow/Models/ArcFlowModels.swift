@@ -429,19 +429,23 @@ public struct SafeBackupPreferences: Codable, Sendable {
             else if norm == "FREE_SHIELDED" || norm == "FREE_FALLBACK" || norm == "MLKIT_OFFLINE" { next.translationMode = "FREE_SHIELDED" }
             else { next.translationMode = "AUTO" }
         }
-        // Prevent untrusted backups from silently repointing existing API keys to an attacker URL
+        // Only accept built-in official preset endpoints from imported backups so an untrusted backup
+        // cannot redirect API keys entered later on a fresh installation.
+        let trustedBaseUrls = Set(
+            LLMPreset.all
+                .map { $0.baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() }
+                .filter { !$0.isEmpty }
+        )
         if current.llmApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let v = llmBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-           v.lowercased().hasPrefix("https://"),
-           let u = URL(string: v), let h = u.host, !h.isEmpty {
+           trustedBaseUrls.contains(v.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()) {
             next.llmBaseUrl = v
         }
         if let v = llmModel?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { next.llmModel = v }
         if let v = backupLlmEnabled { next.backupLlmEnabled = v }
         if current.backupLlmApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let v = backupLlmBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-           v.lowercased().hasPrefix("https://"),
-           let u = URL(string: v), let h = u.host, !h.isEmpty {
+           trustedBaseUrls.contains(v.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()) {
             next.backupLlmBaseUrl = v
         }
         if let v = backupLlmModel?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { next.backupLlmModel = v }

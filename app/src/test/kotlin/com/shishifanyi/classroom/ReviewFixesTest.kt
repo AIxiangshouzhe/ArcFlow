@@ -2,6 +2,7 @@ package com.shishifanyi.classroom
 
 import com.shishifanyi.classroom.asr.UtteranceAssembler
 import com.shishifanyi.classroom.audio.UnsentAudioRingBuffer
+import com.shishifanyi.classroom.data.backup.BackupManager
 import com.shishifanyi.classroom.translation.FreeInlineTranslator
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -135,5 +136,27 @@ class ReviewFixesTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun backupSafeIdAllocatorHandlesMaxLongAndDuplicatesWithoutOverflow() {
+        val alloc = BackupManager.SafeIdAllocator()
+        assertEquals(1L, alloc.allocate(Long.MAX_VALUE))
+        assertEquals(2L, alloc.allocate(0L))
+        assertEquals(3L, alloc.allocate(-5L))
+        assertEquals(42L, alloc.allocate(42L))
+        assertEquals(4L, alloc.allocate(42L))
+        assertEquals(5L, alloc.allocate(1L))
+    }
+
+    @Test
+    fun backupBaseUrlFilterAllowsOnlyOfficialPresets() {
+        assertEquals(
+            "https://dashscope.aliyuncs.com/compatible-mode/v1/",
+            BackupManager.filterTrustedBackupBaseUrl("  https://dashscope.aliyuncs.com/compatible-mode/v1/  ")
+        )
+        assertEquals(null, BackupManager.filterTrustedBackupBaseUrl("https://evil.example/v1"))
+        assertEquals(null, BackupManager.filterTrustedBackupBaseUrl("http://api.deepseek.com/v1"))
+        assertEquals(null, BackupManager.filterTrustedBackupBaseUrl(null))
     }
 }

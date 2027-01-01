@@ -102,21 +102,20 @@ function openDb() {
   });
 }
 
-function isValidHttpsUrl(raw) {
+const MAX_SAFE_ENTITY_ID = 1_000_000_000;
+const TRUSTED_PRESET_BASE_URLS = new Set(
+  LLM_PRESETS.map((p) => String(p.baseUrl || "").trim().replace(/\/+$/, "").toLowerCase()).filter(Boolean)
+);
+
+function isTrustedPresetBaseUrl(raw) {
   if (typeof raw !== "string") return false;
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
-  try {
-    const u = new URL(trimmed);
-    return u.protocol === "https:" && Boolean(u.host);
-  } catch {
-    return false;
-  }
+  const normalized = raw.trim().replace(/\/+$/, "").toLowerCase();
+  return Boolean(normalized) && TRUSTED_PRESET_BASE_URLS.has(normalized);
 }
 
 function toPosInt(v) {
   const n = Number(v);
-  return Number.isInteger(n) && n > 0 ? n : null;
+  return Number.isSafeInteger(n) && n > 0 && n <= MAX_SAFE_ENTITY_ID ? n : null;
 }
 
 function clampInt(v, min, max, fallback) {
@@ -501,11 +500,13 @@ class ArcFlowStore {
       const name = String(c.name || "").trim();
       if (!name) continue;
       const rawId = toPosInt(c.id);
-      let id = rawId;
-      while (id === null || seenCourseIds.has(id)) {
+      let id;
+      if (rawId !== null && !seenCourseIds.has(rawId)) {
+        id = rawId;
+      } else {
+        while (seenCourseIds.has(nextCourseId)) nextCourseId++;
         id = nextCourseId++;
       }
-      if (id >= nextCourseId) nextCourseId = id + 1;
       seenCourseIds.add(id);
       if (rawId !== null) courseIdMap.set(rawId, id);
       cleanCourses.push({
@@ -530,11 +531,13 @@ class ArcFlowStore {
       const name = String(f.name || "").trim();
       if (!name) continue;
       const rawId = toPosInt(f.id);
-      let id = rawId;
-      while (id === null || seenFolderIds.has(id)) {
+      let id;
+      if (rawId !== null && !seenFolderIds.has(rawId)) {
+        id = rawId;
+      } else {
+        while (seenFolderIds.has(nextFolderId)) nextFolderId++;
         id = nextFolderId++;
       }
-      if (id >= nextFolderId) nextFolderId = id + 1;
       seenFolderIds.add(id);
       if (rawId !== null) folderIdMap.set(rawId, id);
       cleanFolders.push({
@@ -556,11 +559,13 @@ class ArcFlowStore {
       const zh = String(t.chineseTranslation || "").trim();
       if (cid === null || !en || !zh) continue;
       const rawId = toPosInt(t.id);
-      let id = rawId;
-      while (id === null || seenTermIds.has(id)) {
+      let id;
+      if (rawId !== null && !seenTermIds.has(rawId)) {
+        id = rawId;
+      } else {
+        while (seenTermIds.has(nextTermId)) nextTermId++;
         id = nextTermId++;
       }
-      if (id >= nextTermId) nextTermId = id + 1;
       seenTermIds.add(id);
       cleanTerms.push({
         id,
@@ -580,11 +585,13 @@ class ArcFlowStore {
     for (const s of sessions) {
       if (!s || typeof s !== "object") continue;
       const rawId = toPosInt(s.id);
-      let id = rawId;
-      while (id === null || seenSessionIds.has(id)) {
+      let id;
+      if (rawId !== null && !seenSessionIds.has(rawId)) {
+        id = rawId;
+      } else {
+        while (seenSessionIds.has(nextSessionId)) nextSessionId++;
         id = nextSessionId++;
       }
-      if (id >= nextSessionId) nextSessionId = id + 1;
       seenSessionIds.add(id);
       if (rawId !== null) sessionIdMap.set(rawId, id);
 
@@ -618,11 +625,13 @@ class ArcFlowStore {
       const sid = rawSid !== null && sessionIdMap.has(rawSid) ? sessionIdMap.get(rawSid) : null;
       if (sid === null) continue;
       const rawId = toPosInt(seg.id);
-      let id = rawId;
-      while (id === null || seenSegIds.has(id)) {
+      let id;
+      if (rawId !== null && !seenSegIds.has(rawId)) {
+        id = rawId;
+      } else {
+        while (seenSegIds.has(nextSegId)) nextSegId++;
         id = nextSegId++;
       }
-      if (id >= nextSegId) nextSegId = id + 1;
       seenSegIds.add(id);
       cleanSegments.push({
         id,
@@ -675,11 +684,12 @@ class ArcFlowStore {
       const rawActiveCid = toPosInt(p.activeCourseId);
       safePrefs.activeCourseId =
         rawActiveCid !== null && courseIdMap.has(rawActiveCid) ? courseIdMap.get(rawActiveCid) : cleanCourses[0].id;
-      // Never allow an imported backup to silently repoint an existing API key to a different host
-      if (!existing.llmApiKey?.trim() && isValidHttpsUrl(p.llmBaseUrl)) {
+      // Only accept built-in official preset endpoints from imported backups so an untrusted backup
+      // cannot redirect API keys entered later on a fresh installation.
+      if (!existing.llmApiKey?.trim() && isTrustedPresetBaseUrl(p.llmBaseUrl)) {
         safePrefs.llmBaseUrl = p.llmBaseUrl.trim();
       }
-      if (!existing.backupLlmApiKey?.trim() && isValidHttpsUrl(p.backupLlmBaseUrl)) {
+      if (!existing.backupLlmApiKey?.trim() && isTrustedPresetBaseUrl(p.backupLlmBaseUrl)) {
         safePrefs.backupLlmBaseUrl = p.backupLlmBaseUrl.trim();
       }
       saveSettings(safePrefs);

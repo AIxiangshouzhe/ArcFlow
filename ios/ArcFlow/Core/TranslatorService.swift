@@ -706,12 +706,12 @@ public enum SlideDocumentExtractor {
             let locPos = eocdPos - 20
             if u32(locPos) == 0x07064b50 {
                 let z64OffVal = u64(locPos + 8)
-                if z64OffVal <= UInt64(Int.max) {
+                if bytes.count >= 56 && z64OffVal <= UInt64(bytes.count - 56) {
                     let z64Off = Int(z64OffVal)
-                    if z64Off + 56 <= bytes.count && u32(z64Off) == 0x06064b50 {
+                    if u32(z64Off) == 0x06064b50 {
                         let eCount = u64(z64Off + 32)
                         let cOff = u64(z64Off + 48)
-                        if eCount <= UInt64(Int.max), cOff <= UInt64(Int.max) {
+                        if eCount <= UInt64(maxZipEntries), cOff <= UInt64(bytes.count) {
                             totalEntries = Int(eCount)
                             cdOffset = Int(cOff)
                         }
@@ -728,7 +728,7 @@ public enum SlideDocumentExtractor {
         var totalOut = 0
 
         for _ in 0..<totalEntries {
-            guard pos + 46 <= bytes.count, u32(pos) == 0x02014b50 else { break }
+            guard pos >= 0, bytes.count - pos >= 46, u32(pos) == 0x02014b50 else { break }
             let flags = u16(pos + 8)
             let method = u16(pos + 10)
             var compSize = UInt64(u32(pos + 20))
@@ -738,31 +738,32 @@ public enum SlideDocumentExtractor {
             let commentLen = Int(u16(pos + 32))
             var localOff = UInt64(u32(pos + 42))
 
+            let tailLen = nameLen + extraLen + commentLen
+            guard bytes.count - pos >= 46 + tailLen else { break }
             let nameStart = pos + 46
-            guard nameStart + nameLen <= bytes.count else { break }
             let nameData = Data(bytes[nameStart..<(nameStart + nameLen)])
             let name = (String(data: nameData, encoding: .utf8) ?? "").replacingOccurrences(of: "\\", with: "/")
 
             let extraStart = nameStart + nameLen
-            let extraEnd = min(bytes.count, extraStart + extraLen)
+            let extraEnd = extraStart + extraLen
             if uncompSize == 0xFFFF_FFFF || compSize == 0xFFFF_FFFF || localOff == 0xFFFF_FFFF {
                 var ex = extraStart
-                while ex + 4 <= extraEnd {
+                while extraEnd - ex >= 4 {
                     let headerId = u16(ex)
                     let dataSize = Int(u16(ex + 2))
+                    guard extraEnd - (ex + 4) >= dataSize else { break }
                     let fieldEnd = ex + 4 + dataSize
-                    if fieldEnd > extraEnd { break }
                     if headerId == 0x0001 {
                         var zpos = ex + 4
-                        if uncompSize == 0xFFFF_FFFF && zpos + 8 <= fieldEnd {
+                        if uncompSize == 0xFFFF_FFFF && fieldEnd - zpos >= 8 {
                             uncompSize = u64(zpos)
                             zpos += 8
                         }
-                        if compSize == 0xFFFF_FFFF && zpos + 8 <= fieldEnd {
+                        if compSize == 0xFFFF_FFFF && fieldEnd - zpos >= 8 {
                             compSize = u64(zpos)
                             zpos += 8
                         }
-                        if localOff == 0xFFFF_FFFF && zpos + 8 <= fieldEnd {
+                        if localOff == 0xFFFF_FFFF && fieldEnd - zpos >= 8 {
                             localOff = u64(zpos)
                         }
                         break
@@ -771,21 +772,23 @@ public enum SlideDocumentExtractor {
                 }
             }
 
-            pos += 46 + nameLen + extraLen + commentLen
+            pos += 46 + tailLen
 
             guard matching(name) else { continue }
             if (flags & 0x0001) != 0 {
                 throw TranslatorError.invalidResponse("该 Office 文档已加密，请先解除密码保护后再导入")
             }
-            guard localOff <= UInt64(Int.max), compSize <= UInt64(Int.max) else { continue }
+            guard bytes.count >= 30, localOff <= UInt64(bytes.count - 30) else { continue }
             let localOffsetInt = Int(localOff)
-            let compSizeInt = Int(compSize)
-            guard localOffsetInt + 30 <= bytes.count, u32(localOffsetInt) == 0x04034b50 else { continue }
+            guard u32(localOffsetInt) == 0x04034b50 else { continue }
             let lNameLen = Int(u16(localOffsetInt + 26))
             let lExtraLen = Int(u16(localOffsetInt + 28))
-            let dataStart = localOffsetInt + 30 + lNameLen + lExtraLen
+            let lHeaderLen = 30 + lNameLen + lExtraLen
+            guard bytes.count - localOffsetInt >= lHeaderLen else { continue }
+            let dataStart = localOffsetInt + lHeaderLen
+            guard compSize <= UInt64(bytes.count - dataStart) else { continue }
+            let compSizeInt = Int(compSize)
             let dataEnd = dataStart + compSizeInt
-            guard dataEnd <= bytes.count else { continue }
 
             let remaining = maxUncompressedBytes - totalOut
             guard remaining > 0 else {

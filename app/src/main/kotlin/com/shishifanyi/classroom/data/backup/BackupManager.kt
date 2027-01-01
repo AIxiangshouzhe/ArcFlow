@@ -8,6 +8,7 @@ import com.shishifanyi.classroom.data.db.LectureSessionEntity
 import com.shishifanyi.classroom.data.db.TermEntity
 import com.shishifanyi.classroom.data.db.TranscriptSegmentEntity
 import com.shishifanyi.classroom.data.prefs.AppSettings
+import com.shishifanyi.classroom.data.prefs.LLM_PRESETS
 import com.shishifanyi.classroom.data.prefs.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -129,6 +130,34 @@ data class BackupStats(
 object BackupManager {
     const val SCHEMA_ID = "arcflow-backup"
     const val SCHEMA_VERSION = 2
+    private const val MAX_IMPORT_ENTITY_ID = 1_000_000_000L
+
+    private val TRUSTED_PRESET_BASE_URLS: Set<String> = LLM_PRESETS
+        .map { it.baseUrl.trim().trimEnd('/').lowercase(Locale.ROOT) }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
+    internal fun filterTrustedBackupBaseUrl(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val normalized = trimmed.trimEnd('/').lowercase(Locale.ROOT)
+        return if (normalized in TRUSTED_PRESET_BASE_URLS) trimmed else null
+    }
+
+    internal class SafeIdAllocator {
+        private var nextId = 1L
+        private val used = mutableSetOf<Long>()
+
+        fun allocate(rawId: Long): Long {
+            val id = if (rawId in 1L..MAX_IMPORT_ENTITY_ID && rawId !in used) {
+                rawId
+            } else {
+                while (nextId in used) nextId++
+                nextId++
+            }
+            used.add(id)
+            return id
+        }
+    }
 
     private val json = Json {
         prettyPrint = true
@@ -277,17 +306,13 @@ object BackupManager {
     ): BackupStats = withContext(Dispatchers.IO) {
         val payload = parseAndValidate(rawJson)
 
-        var nextCourseId = 1L
+        val courseIdAllocator = SafeIdAllocator()
         val courseIdMap = mutableMapOf<Long, Long>()
-        val usedCourseIds = mutableSetOf<Long>()
         val courseEntities = payload.data.courses
             .filter { it.name.isNotBlank() }
             .map { c ->
-                var id = if (c.id > 0L) c.id else nextCourseId
-                while (id <= 0L || id in usedCourseIds) id = nextCourseId++
-                if (id >= nextCourseId) nextCourseId = id + 1L
-                usedCourseIds.add(id)
-                if (c.id > 0L) courseIdMap[c.id] = id
+                val id = courseIdAllocator.allocate(c.id)
+                if (c.id > 0L && c.id !in courseIdMap) courseIdMap[c.id] = id
                 CourseEntity(
                     id = id,
                     name = c.name.trim(),
@@ -301,17 +326,13 @@ object BackupManager {
             throw IllegalArgumentException("备份文件中至少需要包含一个有效课程")
         }
 
-        var nextFolderId = 1L
+        val folderIdAllocator = SafeIdAllocator()
         val folderIdMap = mutableMapOf<Long, Long>()
-        val usedFolderIds = mutableSetOf<Long>()
         val folderEntities = payload.data.folders
             .filter { it.name.isNotBlank() }
             .map { f ->
-                var id = if (f.id > 0L) f.id else nextFolderId
-                while (id <= 0L || id in usedFolderIds) id = nextFolderId++
-                if (id >= nextFolderId) nextFolderId = id + 1L
-                usedFolderIds.add(id)
-                if (f.id > 0L) folderIdMap[f.id] = id
+                val id = folderIdAllocator.allocate(f.id)
+                if (f.id > 0L && f.id !in folderIdMap) folderIdMap[f.id] = id
                 FolderEntity(
                     id = id,
                     name = f.name.trim(),
@@ -320,16 +341,12 @@ object BackupManager {
                 )
             }
 
-        var nextTermId = 1L
-        val usedTermIds = mutableSetOf<Long>()
+        val termIdAllocator = SafeIdAllocator()
         val termEntities = payload.data.terms
             .mapNotNull { t ->
                 val cid = courseIdMap[t.courseId] ?: return@mapNotNull null
                 if (t.englishTerm.isBlank() || t.chineseTranslation.isBlank()) return@mapNotNull null
-                var id = if (t.id > 0L) t.id else nextTermId
-                while (id <= 0L || id in usedTermIds) id = nextTermId++
-                if (id >= nextTermId) nextTermId = id + 1L
-                usedTermIds.add(id)
+                val id = termIdAllocator.allocate(t.id)
                 TermEntity(
                     id = id,
                     courseId = cid,
@@ -341,15 +358,11 @@ object BackupManager {
                 )
             }
 
-        var nextSessionId = 1L
+        val sessionIdAllocator = SafeIdAllocator()
         val sessionIdMap = mutableMapOf<Long, Long>()
-        val usedSessionIds = mutableSetOf<Long>()
         val sessionEntities = payload.data.sessions.map { s ->
-            var id = if (s.id > 0L) s.id else nextSessionId
-            while (id <= 0L || id in usedSessionIds) id = nextSessionId++
-            if (id >= nextSessionId) nextSessionId = id + 1L
-            usedSessionIds.add(id)
-            if (s.id > 0L) sessionIdMap[s.id] = id
+            val id = sessionIdAllocator.allocate(s.id)
+            if (s.id > 0L && s.id !in sessionIdMap) sessionIdMap[s.id] = id
             val cid = courseIdMap[s.courseId] ?: courseEntities.first().id
             val fid = s.folderId?.let { folderIdMap[it] }
             LectureSessionEntity(
@@ -366,14 +379,10 @@ object BackupManager {
             )
         }
 
-        var nextSegId = 1L
-        val usedSegIds = mutableSetOf<Long>()
+        val segIdAllocator = SafeIdAllocator()
         val segmentEntities = payload.data.segments.mapNotNull { seg ->
             val sid = sessionIdMap[seg.sessionId] ?: return@mapNotNull null
-            var id = if (seg.id > 0L) seg.id else nextSegId
-            while (id <= 0L || id in usedSegIds) id = nextSegId++
-            if (id >= nextSegId) nextSegId = id + 1L
-            usedSegIds.add(id)
+            val id = segIdAllocator.allocate(seg.id)
             TranscriptSegmentEntity(
                 id = id,
                 sessionId = sid,
@@ -405,8 +414,8 @@ object BackupManager {
 
         payload.preferences?.let { p ->
             val resolvedCourseId = p.activeCourseId?.let { courseIdMap[it] } ?: courseEntities.first().id
-            val safePrimaryUrl = p.llmBaseUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
-            val safeBackupUrl = p.backupLlmBaseUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            val safePrimaryUrl = filterTrustedBackupBaseUrl(p.llmBaseUrl)
+            val safeBackupUrl = filterTrustedBackupBaseUrl(p.backupLlmBaseUrl)
             val existingSettings = prefs.settingsFlow.first()
             prefs.applyBackupPreferences(
                 deepgramModel = p.deepgramModel,

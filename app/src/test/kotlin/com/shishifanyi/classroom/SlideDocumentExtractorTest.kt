@@ -149,4 +149,23 @@ class SlideDocumentExtractorTest {
         assertTrue("Expected cumulative size limit error, got: $err", err is IllegalArgumentException)
         assertTrue("Expected 20 MB limit message, got: ${err?.message}", err?.message?.contains("20 MB") == true)
     }
+
+    @Test
+    fun skipsHugeUnrelatedZipEntriesWithoutDecompressing() {
+        val baos = ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("ppt/media/huge_media.bin"))
+            val chunk = ByteArray(64 * 1024)
+            repeat(480) { zos.write(chunk) } // 30 MB of zeros, compresses to ~30 KB
+            zos.closeEntry()
+
+            val slide1 = """<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><a:p><a:r><a:t>Valid Slide After Media</a:t></a:r></a:p></p:cSld></p:sld>"""
+            zos.putNextEntry(ZipEntry("ppt/slides/slide1.xml"))
+            zos.write(slide1.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val doc = SlideDocumentExtractor.extractFromBytes("with-media.pptx", null, baos.toByteArray())
+        assertEquals(1, doc.unitCount)
+        assertTrue(doc.text.contains("Valid Slide After Media"))
+    }
 }

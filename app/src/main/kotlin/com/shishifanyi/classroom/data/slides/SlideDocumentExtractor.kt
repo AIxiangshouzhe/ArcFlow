@@ -16,7 +16,8 @@ import org.xml.sax.InputSource
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.StringReader
-import java.util.zip.ZipInputStream
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -188,48 +189,22 @@ object SlideDocumentExtractor {
     }
 
     private fun extractPptx(bytes: ByteArray): RawExtractResult {
-        if (isOle2CompoundFile(bytes)) {
-            throw IllegalArgumentException("该 Office 文档已加密（或为旧版二进制格式），请先解除密码保护或另存为未加密的 .pptx/.docx")
-        }
         val slides = mutableMapOf<Int, String>()
         val notes = mutableMapOf<Int, String>()
-        var entryCount = 0
-        var totalUncompressed = 0L
 
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                entryCount++
-                if (entryCount > MAX_ZIP_ENTRIES) {
-                    throw IllegalArgumentException("课件压缩包条目过多，无法安全解析")
+        val entries = readZipEntries(bytes) { name ->
+            slideXmlRegex.matches(name) || notesXmlRegex.matches(name)
+        }
+        for ((name, xmlBytes) in entries) {
+            val slideMatch = slideXmlRegex.matchEntire(name)
+            val notesMatch = notesXmlRegex.matchEntire(name)
+            val (text, _) = extractXmlParagraphs(xmlBytes)
+            if (text.isNotBlank()) {
+                if (slideMatch != null) {
+                    slides[slideMatch.groupValues[1].toInt()] = text
+                } else if (notesMatch != null) {
+                    notes[notesMatch.groupValues[1].toInt()] = text
                 }
-                val name = entry.name.replace('\\', '/')
-                val slideMatch = slideXmlRegex.matchEntire(name)
-                val notesMatch = notesXmlRegex.matchEntire(name)
-                if (!entry.isDirectory && (slideMatch != null || notesMatch != null)) {
-                    val remaining = MAX_TOTAL_UNCOMPRESSED_BYTES - totalUncompressed
-                    if (remaining <= 0L) {
-                        throw IllegalArgumentException("课件解压后体积过大（超过 20 MB），请拆分后再试")
-                    }
-                    val entryLimit = minOf(MAX_ZIP_ENTRY_BYTES, remaining)
-                    val entryMsg = if (remaining < MAX_ZIP_ENTRY_BYTES) {
-                        "课件解压后体积过大（超过 20 MB），请拆分后再试"
-                    } else {
-                        "单页课件数据过大"
-                    }
-                    val xmlBytes = readWithLimit(zis, entryLimit, entryMsg)
-                    totalUncompressed += xmlBytes.size
-                    val (text, _) = extractXmlParagraphs(xmlBytes)
-                    if (text.isNotBlank()) {
-                        if (slideMatch != null) {
-                            slides[slideMatch.groupValues[1].toInt()] = text
-                        } else if (notesMatch != null) {
-                            notes[notesMatch.groupValues[1].toInt()] = text
-                        }
-                    }
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
             }
         }
 
@@ -256,30 +231,207 @@ object SlideDocumentExtractor {
     }
 
     private fun extractDocx(bytes: ByteArray): RawExtractResult {
+        val entries = readZipEntries(bytes) { name ->
+            name.equals("word/document.xml", ignoreCase = true)
+        }
+        val xmlBytes = entries.firstOrNull()?.second
+            ?: throw IllegalArgumentException("未找到 DOCX 正文（word/document.xml）")
+        val (text, paraCount) = extractXmlParagraphs(xmlBytes)
+        return RawExtractResult(text, paraCount, false)
+    }
+
+    private fun u16(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun u32(bytes: ByteArray, offset: Int): Long =
+        (bytes[offset].toLong() and 0xFFL) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+
+    private fun u64(bytes: ByteArray, offset: Int): Long =
+        u32(bytes, offset) or (u32(bytes, offset + 4) shl 32)
+
+    /**
+     * Central-Directory random-access ZIP reader that NEVER decompresses unmatched entries
+     * (prevents ZipInputStream.closeEntry() from draining unrelated zip-bomb entries).
+     */
+    private fun readZipEntries(
+        bytes: ByteArray,
+        matcher: (String) -> Boolean
+    ): List<Pair<String, ByteArray>> {
         if (isOle2CompoundFile(bytes)) {
             throw IllegalArgumentException("该 Office 文档已加密（或为旧版二进制格式），请先解除密码保护或另存为未加密的 .pptx/.docx")
         }
-        var docXmlBytes: ByteArray? = null
-        var entryCount = 0
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                entryCount++
-                if (entryCount > MAX_ZIP_ENTRIES) {
-                    throw IllegalArgumentException("文档压缩包条目过多，无法安全解析")
-                }
-                val name = entry.name.replace('\\', '/')
-                if (!entry.isDirectory && name.equals("word/document.xml", ignoreCase = true)) {
-                    docXmlBytes = readWithLimit(zis, MAX_ZIP_ENTRY_BYTES, "文档正文数据过大")
+        if (bytes.size < 22) {
+            throw IllegalArgumentException("文件不是有效的 Office ZIP 文档")
+        }
+
+        val minPos = maxOf(0, bytes.size - 65_557)
+        var eocdPos = -1
+        for (i in (bytes.size - 22) downTo minPos) {
+            if (u32(bytes, i) == 0x06054b50L) {
+                val commentLen = u16(bytes, i + 20)
+                if (i + 22 + commentLen == bytes.size) {
+                    eocdPos = i
                     break
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
             }
         }
-        val xmlBytes = docXmlBytes ?: throw IllegalArgumentException("未找到 DOCX 正文（word/document.xml）")
-        val (text, paraCount) = extractXmlParagraphs(xmlBytes)
-        return RawExtractResult(text, paraCount, false)
+        if (eocdPos < 0) {
+            throw IllegalArgumentException("未找到 ZIP 目录索引，文件可能已损坏")
+        }
+
+        var totalEntries = u16(bytes, eocdPos + 10).toLong()
+        var cdOffset = u32(bytes, eocdPos + 16)
+
+        // ZIP64 EOCD Locator (0x07064b50) -> ZIP64 EOCD (0x06064b50)
+        if ((totalEntries == 0xFFFFL || cdOffset == 0xFFFFFFFFL) && eocdPos >= 20) {
+            val locPos = eocdPos - 20
+            if (u32(bytes, locPos) == 0x07064b50L) {
+                val z64Off = u64(bytes, locPos + 8)
+                if (bytes.size >= 56 && z64Off >= 0L && z64Off <= (bytes.size - 56).toLong()) {
+                    val z64Pos = z64Off.toInt()
+                    if (u32(bytes, z64Pos) == 0x06064b50L) {
+                        val eCount = u64(bytes, z64Pos + 32)
+                        val cOff = u64(bytes, z64Pos + 48)
+                        if (eCount >= 0L && eCount <= MAX_ZIP_ENTRIES.toLong() &&
+                            cOff >= 0L && cOff <= bytes.size.toLong()
+                        ) {
+                            totalEntries = eCount
+                            cdOffset = cOff
+                        }
+                    }
+                }
+            }
+        }
+
+        if (totalEntries > MAX_ZIP_ENTRIES.toLong()) {
+            throw IllegalArgumentException("课件压缩包条目过多，无法安全解析")
+        }
+
+        var pos = cdOffset.toInt()
+        var totalUncompressed = 0L
+        val results = mutableListOf<Pair<String, ByteArray>>()
+
+        for (i in 0 until totalEntries.toInt()) {
+            if (pos < 0 || bytes.size - pos < 46 || u32(bytes, pos) != 0x02014b50L) break
+            val flags = u16(bytes, pos + 8)
+            val method = u16(bytes, pos + 10)
+            var compSize = u32(bytes, pos + 20)
+            var uncompSize = u32(bytes, pos + 24)
+            val nameLen = u16(bytes, pos + 28)
+            val extraLen = u16(bytes, pos + 30)
+            val commentLen = u16(bytes, pos + 32)
+            var localOff = u32(bytes, pos + 42)
+
+            val tailLen = nameLen + extraLen + commentLen
+            if (bytes.size - pos < 46 + tailLen) break
+
+            val nameStart = pos + 46
+            val name = String(bytes, nameStart, nameLen, Charsets.UTF_8).replace('\\', '/')
+
+            val extraStart = nameStart + nameLen
+            val extraEnd = extraStart + extraLen
+            if (uncompSize == 0xFFFFFFFFL || compSize == 0xFFFFFFFFL || localOff == 0xFFFFFFFFL) {
+                var ex = extraStart
+                while (extraEnd - ex >= 4) {
+                    val headerId = u16(bytes, ex)
+                    val dataSize = u16(bytes, ex + 2)
+                    if (extraEnd - (ex + 4) < dataSize) break
+                    val fieldEnd = ex + 4 + dataSize
+                    if (headerId == 0x0001) {
+                        var zpos = ex + 4
+                        if (uncompSize == 0xFFFFFFFFL && fieldEnd - zpos >= 8) {
+                            uncompSize = u64(bytes, zpos)
+                            zpos += 8
+                        }
+                        if (compSize == 0xFFFFFFFFL && fieldEnd - zpos >= 8) {
+                            compSize = u64(bytes, zpos)
+                            zpos += 8
+                        }
+                        if (localOff == 0xFFFFFFFFL && fieldEnd - zpos >= 8) {
+                            localOff = u64(bytes, zpos)
+                        }
+                        break
+                    }
+                    ex = fieldEnd
+                }
+            }
+
+            pos += 46 + tailLen
+
+            // Skip unrelated entries immediately without decompressing them
+            if (!matcher(name)) continue
+            if ((flags and 0x0001) != 0) {
+                throw IllegalArgumentException("该 Office 文档已加密，请先解除密码保护后再导入")
+            }
+            if (bytes.size < 30 || localOff < 0L || localOff > (bytes.size - 30).toLong()) continue
+            val localPos = localOff.toInt()
+            if (u32(bytes, localPos) != 0x04034b50L) continue
+            val lNameLen = u16(bytes, localPos + 26)
+            val lExtraLen = u16(bytes, localPos + 28)
+            val lHeaderLen = 30 + lNameLen + lExtraLen
+            if (bytes.size - localPos < lHeaderLen) continue
+            val dataStart = localPos + lHeaderLen
+            if (compSize < 0L || compSize > (bytes.size - dataStart).toLong()) continue
+            val compSizeInt = compSize.toInt()
+
+            val remaining = MAX_TOTAL_UNCOMPRESSED_BYTES - totalUncompressed
+            if (remaining <= 0L) {
+                throw IllegalArgumentException("课件解压后体积过大（超过 20 MB），请拆分后再试")
+            }
+            val entryLimit = minOf(MAX_ZIP_ENTRY_BYTES, remaining)
+            val entryMsg = if (remaining < MAX_ZIP_ENTRY_BYTES) {
+                "课件解压后体积过大（超过 20 MB），请拆分后再试"
+            } else {
+                "单页课件数据过大"
+            }
+
+            val payload = when (method) {
+                0 -> {
+                    if (compSize > entryLimit) throw IllegalArgumentException(entryMsg)
+                    bytes.copyOfRange(dataStart, dataStart + compSizeInt)
+                }
+                8 -> inflateRawDeflate(bytes, dataStart, compSizeInt, entryLimit, entryMsg)
+                else -> throw IllegalArgumentException("不支持的 ZIP 压缩方式 ($method)")
+            }
+            totalUncompressed += payload.size
+            results.add(name to payload)
+        }
+        return results
+    }
+
+    private fun inflateRawDeflate(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+        maxOutputBytes: Long,
+        errorMsg: String
+    ): ByteArray {
+        if (length == 0) return ByteArray(0)
+        val inflater = Inflater(true)
+        try {
+            inflater.setInput(bytes, offset, length)
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0L
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buf)
+                if (n > 0) {
+                    total += n
+                    if (total > maxOutputBytes) throw IllegalArgumentException(errorMsg)
+                    out.write(buf, 0, n)
+                } else if (inflater.needsInput() || inflater.needsDictionary()) {
+                    throw IllegalArgumentException("解压 Office 文档内容失败")
+                }
+            }
+            return out.toByteArray()
+        } catch (e: DataFormatException) {
+            throw IllegalArgumentException("解压 Office 文档内容失败", e)
+        } finally {
+            inflater.end()
+        }
     }
 
     private fun extractXmlParagraphs(xmlBytes: ByteArray): Pair<String, Int> {

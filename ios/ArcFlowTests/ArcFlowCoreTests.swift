@@ -339,4 +339,34 @@ final class ArcFlowCoreTests: XCTestCase {
             XCTAssertTrue(err.localizedDescription.contains("已加密"))
         }
     }
+
+    func testSecurityHardeningRejectsUntrustedBackupUrlsAndZip64Overflow() {
+        // Untrusted HTTPS backup endpoint must be rejected even when no API key is configured
+        var settings = AppSettings()
+        settings.llmApiKey = ""
+        settings.llmBaseUrl = "https://api.deepseek.com/v1"
+        var prefs = SafeBackupPreferences(from: settings)
+        prefs.llmBaseUrl = "https://evil.example/v1"
+        let afterEvil = prefs.applying(to: settings)
+        XCTAssertEqual(afterEvil.llmBaseUrl, "https://api.deepseek.com/v1")
+
+        // Official preset endpoint is still accepted when no key is configured
+        prefs.llmBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1/"
+        let afterPreset = prefs.applying(to: settings)
+        XCTAssertEqual(afterPreset.llmBaseUrl, "https://dashscope.aliyuncs.com/compatible-mode/v1/")
+
+        // Malicious ZIP64 locator offset == Int.max must throw instead of trapping on overflow
+        var zip64 = Data()
+        func u16(_ v: UInt16) { var le = v.littleEndian; zip64.append(Data(bytes: &le, count: 2)) }
+        func u32(_ v: UInt32) { var le = v.littleEndian; zip64.append(Data(bytes: &le, count: 4)) }
+        func u64(_ v: UInt64) { var le = v.littleEndian; zip64.append(Data(bytes: &le, count: 8)) }
+        u32(0x07064b50) // ZIP64 EOCD Locator
+        u32(0)
+        u64(UInt64(Int.max))
+        u32(1)
+        u32(0x06054b50) // EOCD
+        u16(0); u16(0); u16(0xFFFF); u16(0xFFFF)
+        u32(0); u32(0xFFFF_FFFF); u16(0)
+        XCTAssertThrowsError(try SlideDocumentExtractor.extract(data: zip64, fileName: "overflow.pptx"))
+    }
 }

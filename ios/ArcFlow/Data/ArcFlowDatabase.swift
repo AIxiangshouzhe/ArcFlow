@@ -511,8 +511,8 @@ public actor ArcFlowDatabase {
         if let folderId { sqlite3_bind_int64(stmt, idx, folderId) } else { sqlite3_bind_null(stmt, idx) }; idx += 1
         sqlite3_bind_int64(stmt, idx, startedAt); idx += 1
         if let endedAt { sqlite3_bind_int64(stmt, idx, endedAt) } else { sqlite3_bind_null(stmt, idx) }; idx += 1
-        sqlite3_bind_int(stmt, idx, Int32(durationSec)); idx += 1
-        sqlite3_bind_int(stmt, idx, Int32(segmentCount)); idx += 1
+        sqlite3_bind_int(stmt, idx, Int32(clamping: max(0, durationSec))); idx += 1
+        sqlite3_bind_int(stmt, idx, Int32(clamping: max(0, segmentCount))); idx += 1
         sqlite3_bind_text(stmt, idx, summaryMarkdown, -1, SQLITE_TRANSIENT)
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw DatabaseError.execFailed(String(cString: sqlite3_errmsg(db)))
@@ -581,8 +581,8 @@ public actor ArcFlowDatabase {
         sqlite3_bind_text(stmt, 3, session.title, -1, SQLITE_TRANSIENT)
         if let f = session.folderId { sqlite3_bind_int64(stmt, 4, f) } else { sqlite3_bind_null(stmt, 4) }
         if let e = session.endedAt { sqlite3_bind_int64(stmt, 5, e) } else { sqlite3_bind_null(stmt, 5) }
-        sqlite3_bind_int(stmt, 6, Int32(session.durationSec))
-        sqlite3_bind_int(stmt, 7, Int32(session.segmentCount))
+        sqlite3_bind_int(stmt, 6, Int32(clamping: max(0, session.durationSec)))
+        sqlite3_bind_int(stmt, 7, Int32(clamping: max(0, session.segmentCount)))
         sqlite3_bind_text(stmt, 8, session.summaryMarkdown, -1, SQLITE_TRANSIENT)
         sqlite3_bind_int64(stmt, 9, session.id)
         guard sqlite3_step(stmt) == SQLITE_DONE else {
@@ -622,8 +622,8 @@ public actor ArcFlowDatabase {
         var idx: Int32 = 1
         if includeId { sqlite3_bind_int64(stmt, idx, seg.id); idx += 1 }
         sqlite3_bind_int64(stmt, idx, seg.sessionId); idx += 1
-        sqlite3_bind_int(stmt, idx, Int32(seg.seqIndex)); idx += 1
-        sqlite3_bind_int(stmt, idx, Int32(seg.startOffsetMs)); idx += 1
+        sqlite3_bind_int(stmt, idx, Int32(clamping: max(0, seg.seqIndex))); idx += 1
+        sqlite3_bind_int64(stmt, idx, Int64(max(0, seg.startOffsetMs))); idx += 1
         sqlite3_bind_text(stmt, idx, seg.englishText, -1, SQLITE_TRANSIENT); idx += 1
         sqlite3_bind_text(stmt, idx, seg.chineseText, -1, SQLITE_TRANSIENT); idx += 1
         sqlite3_bind_text(stmt, idx, seg.matchedTermsJson, -1, SQLITE_TRANSIENT); idx += 1
@@ -761,7 +761,7 @@ public actor ArcFlowDatabase {
             id: sqlite3_column_int64(stmt, 0),
             sessionId: sqlite3_column_int64(stmt, 1),
             seqIndex: Int(sqlite3_column_int(stmt, 2)),
-            startOffsetMs: Int(sqlite3_column_int(stmt, 3)),
+            startOffsetMs: Int(sqlite3_column_int64(stmt, 3)),
             englishText: colText(stmt, 4),
             chineseText: colText(stmt, 5),
             matchedTermsJson: colText(stmt, 6),
