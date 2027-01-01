@@ -25,11 +25,11 @@
 </p>
 
 <p>
-  <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.0/ArcFlow-v1.1.0-debug.apk">
-    <img src="https://img.shields.io/badge/Android%20APK-v1.1.0%20下载-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="下载 Android APK" />
+  <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.1/ArcFlow-v1.1.1-debug.apk">
+    <img src="https://img.shields.io/badge/Android%20APK-v1.1.1%20下载-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="下载 Android APK" />
   </a>
-  <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.0/ArcFlow-v1.1.0-unsigned.ipa">
-    <img src="https://img.shields.io/badge/iOS%20IPA-v1.1.0%20下载-111827?style=for-the-badge&logo=apple&logoColor=white" alt="下载 iOS IPA" />
+  <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.1/ArcFlow-v1.1.1-unsigned.ipa">
+    <img src="https://img.shields.io/badge/iOS%20IPA-v1.1.1%20下载-111827?style=for-the-badge&logo=apple&logoColor=white" alt="下载 iOS IPA" />
   </a>
   <a href="https://aixiangshouzhe.github.io/ArcFlow/">
     <img src="https://img.shields.io/badge/Web%20%2F%20PWA-在线直接使用-2563EB?style=for-the-badge&logo=googlechrome&logoColor=white" alt="在线打开 Web PWA" />
@@ -159,7 +159,7 @@ flowchart LR
 
 ### Android 客户端（Android 8.0+）
 
-1. 下载最新预编译安装包：**[`ArcFlow-v1.1.0-debug.apk`](https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.0/ArcFlow-v1.1.0-debug.apk)**（或在 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 查看校验值）。
+1. 下载最新预编译安装包：**[`ArcFlow-v1.1.1-debug.apk`](https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.1/ArcFlow-v1.1.1-debug.apk)**（或在 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 查看校验值）。
 2. 拷贝到手机点击安装；若系统提示“未知来源应用”，允许安装即可。
 
 > [!TIP]
@@ -179,9 +179,9 @@ flowchart LR
 <details open>
 <summary><b>方案 A：原生 iOS App（SwiftUI · Liquid Glass，支持后台录音）</b></summary>
 
-1. **下载安装包**：前往 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 下载 **`ArcFlow-v1.1.0-unsigned.ipa`**（[直链下载](https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.0/ArcFlow-v1.1.0-unsigned.ipa)）。
+1. **下载安装包**：前往 [Releases 页面](https://github.com/AIxiangshouzhe/ArcFlow/releases/latest) 下载 **`ArcFlow-v1.1.1-unsigned.ipa`**（[直链下载](https://github.com/AIxiangshouzhe/ArcFlow/releases/download/v1.1.1/ArcFlow-v1.1.1-unsigned.ipa)）。
 2. **签名侧载安装（任选一种工具）**：
-   - **Sideloadly（Windows / macOS，上手最快）**：安装 [Sideloadly](https://sideloadly.io/) → 数据线连接 iPhone → 拖入 `ArcFlow-v1.1.0-unsigned.ipa` → 填入 Apple ID 点击 **Start** 自动签名安装。
+   - **Sideloadly（Windows / macOS，上手最快）**：安装 [Sideloadly](https://sideloadly.io/) → 数据线连接 iPhone → 拖入 `ArcFlow-v1.1.1-unsigned.ipa` → 填入 Apple ID 点击 **Start** 自动签名安装。
    - **SideStore / AltStore（推荐长期使用）**：配置好 [SideStore](https://sidestore.io/)（支持手机端 Wi-Fi 自动续签）或 [AltStore](https://altstore.io/) → 在「My Apps」点击 `+` 导入 `.ipa` 安装。
    - **爱思助手 / 巨魔（TrollStore）等**：同样支持直接导入未签名 `.ipa` 进行签名或免签安装。
 3. **首次打开前信任证书与开发者模式**：
