@@ -145,4 +145,91 @@ final class ArcFlowCoreTests: XCTestCase {
         XCTAssertEqual(stats.sessions, 1)
         XCTAssertEqual(stats.segments, 1)
     }
+
+    func testSlideDocumentExtractorParsesPptxDocxAndTxt() throws {
+        func appendU16(_ d: inout Data, _ v: UInt16) {
+            var le = v.littleEndian
+            d.append(Data(bytes: &le, count: 2))
+        }
+        func appendU32(_ d: inout Data, _ v: UInt32) {
+            var le = v.littleEndian
+            d.append(Data(bytes: &le, count: 4))
+        }
+        func buildStoredZip(_ entries: [(String, String)]) -> Data {
+            var body = Data()
+            var cd = Data()
+            for (name, content) in entries {
+                let nameData = Data(name.utf8)
+                let contentData = Data(content.utf8)
+                let offset = UInt32(body.count)
+
+                appendU32(&body, 0x04034b50)
+                appendU16(&body, 20)
+                appendU16(&body, 0)
+                appendU16(&body, 0) // stored
+                appendU16(&body, 0)
+                appendU16(&body, 0)
+                appendU32(&body, 0)
+                appendU32(&body, UInt32(contentData.count))
+                appendU32(&body, UInt32(contentData.count))
+                appendU16(&body, UInt16(nameData.count))
+                appendU16(&body, 0)
+                body.append(nameData)
+                body.append(contentData)
+
+                appendU32(&cd, 0x02014b50)
+                appendU16(&cd, 20)
+                appendU16(&cd, 20)
+                appendU16(&cd, 0)
+                appendU16(&cd, 0) // stored
+                appendU16(&cd, 0)
+                appendU16(&cd, 0)
+                appendU32(&cd, 0)
+                appendU32(&cd, UInt32(contentData.count))
+                appendU32(&cd, UInt32(contentData.count))
+                appendU16(&cd, UInt16(nameData.count))
+                appendU16(&cd, 0)
+                appendU16(&cd, 0)
+                appendU16(&cd, 0)
+                appendU16(&cd, 0)
+                appendU32(&cd, 0)
+                appendU32(&cd, offset)
+                cd.append(nameData)
+            }
+            let cdOffset = UInt32(body.count)
+            body.append(cd)
+            appendU32(&body, 0x06054b50)
+            appendU16(&body, 0)
+            appendU16(&body, 0)
+            appendU16(&body, UInt16(entries.count))
+            appendU16(&body, UInt16(entries.count))
+            appendU32(&body, UInt32(cd.count))
+            appendU32(&body, cdOffset)
+            appendU16(&body, 0)
+            return body
+        }
+
+        let slide2 = #"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><a:p><a:r><a:t>Second slide SiC MOSFET</a:t></a:r></a:p></p:cSld></p:sld>"#
+        let slide1 = #"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><a:p><a:r><a:t>First slide PMSM FOC</a:t></a:r></a:p></p:cSld></p:sld>"#
+        let pptx = buildStoredZip([("ppt/slides/slide2.xml", slide2), ("ppt/slides/slide1.xml", slide1)])
+        let pptxDoc = try SlideDocumentExtractor.extract(data: pptx, fileName: "lecture.pptx")
+        XCTAssertEqual(pptxDoc.unitCount, 2)
+        XCTAssertEqual(pptxDoc.unitLabel, "页")
+        let r1 = pptxDoc.text.range(of: "First slide PMSM FOC")
+        let r2 = pptxDoc.text.range(of: "Second slide SiC MOSFET")
+        XCTAssertNotNil(r1)
+        XCTAssertNotNil(r2)
+        XCTAssertTrue(r1!.lowerBound < r2!.lowerBound)
+
+        let docxXml = #"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Chapter 3 Control</w:t></w:r></w:p><w:p><w:r><w:t>Bode plot</w:t></w:r></w:p></w:body></w:document>"#
+        let docx = buildStoredZip([("word/document.xml", docxXml)])
+        let docxDoc = try SlideDocumentExtractor.extract(data: docx, fileName: "notes.docx")
+        XCTAssertEqual(docxDoc.unitCount, 2)
+        XCTAssertTrue(docxDoc.text.contains("Chapter 3 Control"))
+        XCTAssertTrue(docxDoc.text.contains("Bode plot"))
+
+        let txtDoc = try SlideDocumentExtractor.extract(data: Data("\u{FEFF}Hello courseware\nLine two".utf8), fileName: "outline.txt")
+        XCTAssertEqual(txtDoc.unitCount, 2)
+        XCTAssertFalse(txtDoc.text.hasPrefix("\u{FEFF}"))
+    }
 }

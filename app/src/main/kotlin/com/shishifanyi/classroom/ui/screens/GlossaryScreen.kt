@@ -1,5 +1,8 @@
 package com.shishifanyi.classroom.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
@@ -43,6 +47,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.shishifanyi.classroom.data.slides.SlideDocumentExtractor
+import kotlinx.coroutines.launch
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -676,10 +686,37 @@ private fun AiExtractTermsDialog(
     onDismiss: () -> Unit
 ) {
     val colors = ArcFlowTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var slideText by remember { mutableStateOf("") }
+    var isParsingFile by remember { mutableStateOf(false) }
+    var importedFileSummary by remember { mutableStateOf<String?>(null) }
     var candidates by remember { mutableStateOf<List<ExtractedTermCandidate>>(emptyList()) }
     var checked by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        errorMsg = null
+        isParsingFile = true
+        scope.launch {
+            runCatching {
+                SlideDocumentExtractor.extractFromUri(context, uri)
+            }.fold(
+                onSuccess = { doc ->
+                    slideText = doc.text
+                    val suffix = if (doc.truncated) "（已截取前部分）" else ""
+                    importedFileSummary = "已导入：${doc.fileName} · ${doc.unitCount} ${doc.unitLabel} · ${doc.text.length} 字$suffix"
+                },
+                onFailure = { err ->
+                    errorMsg = err.message ?: "课件解析失败"
+                }
+            )
+            isParsingFile = false
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -688,15 +725,55 @@ private fun AiExtractTermsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (candidates.isEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            enabled = !isParsingFile && !isExtracting,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = {
+                                filePicker.launch(
+                                    arrayOf(
+                                        "application/pdf",
+                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                        "text/plain",
+                                        "text/markdown",
+                                        "*/*"
+                                    )
+                                )
+                            }
+                        ) {
+                            Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isParsingFile) "解析中…" else "导入课件文件", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Text(
+                            "PDF / PPTX / DOCX / TXT / MD",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted
+                        )
+                    }
+                    importedFileSummary?.let { info ->
+                        Text(info, style = MaterialTheme.typography.labelSmall, color = colors.accent)
+                    }
                     OutlinedTextField(
                         value = slideText,
                         onValueChange = { slideText = it },
-                        placeholder = { Text("粘贴英文课件 / PPT 文本（$courseName）…") },
+                        placeholder = { Text("粘贴英文课件文本，或点击上方导入课件文件（$courseName）…") },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().height(150.dp)
                     )
                     errorMsg?.let { Text(it, color = colors.danger, style = MaterialTheme.typography.labelSmall) }
-                    if (isExtracting) {
+                    if (isParsingFile) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.text)
+                            Text("正在解析课件…", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                        }
+                    } else if (isExtracting) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.text)
                             Text("提取中…", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
@@ -734,7 +811,7 @@ private fun AiExtractTermsDialog(
         confirmButton = {
             if (candidates.isEmpty()) {
                 Button(
-                    enabled = slideText.isNotBlank() && !isExtracting,
+                    enabled = slideText.isNotBlank() && !isExtracting && !isParsingFile,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.ctaBg, contentColor = colors.ctaText),
                     onClick = {

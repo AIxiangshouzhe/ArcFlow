@@ -1,4 +1,4 @@
-const CACHE_NAME = "arcflow-pwa-v20";
+const CACHE_NAME = "arcflow-pwa-v21";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -9,9 +9,12 @@ const APP_SHELL = [
   "./storage.js",
   "./translator.js",
   "./markdown-math.js",
+  "./slide-parser.js",
   "./app.js",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
+  "./vendor/pdfjs/pdf.min.mjs",
+  "./vendor/pdfjs/pdf.worker.min.mjs",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
   "./vendor/katex/fonts/KaTeX_Caligraphic-Bold.woff2",
   "./vendor/katex/fonts/KaTeX_Caligraphic-Regular.woff2",

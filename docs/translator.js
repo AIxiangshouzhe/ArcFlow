@@ -364,7 +364,7 @@ export async function generateLectureTitle({ courseName, segments, baseUrl, apiK
 export async function extractTermsFromSlideText({ slideText, courseName, baseUrl, apiKey, model }) {
   if (!apiKey?.trim()) throw new Error("请先在设置中填写主力或备用 LLM API Key");
   const systemPrompt = [
-    "你是电气工程与电动汽车专业的助教。请从用户粘贴的课件/PPT/大纲文本中，提取最值得在课堂实时语音识别和翻译中重点保护的专业术语（最多 25 条）。",
+    "你是大学专业英文课堂助教。请从用户提供的课件/PPT/大纲文本中，提取最值得在课堂实时语音识别和翻译中重点保护的专业术语（最多 25 条）。",
     "请严格返回 JSON 数组，不要包含 Markdown 代码块或任何解释。格式如下：",
     '[{"english":"term","chinese":"中文规范译名","keepEnglish":true,"notes":"简短解释"}]',
   ].join("\n");
@@ -374,7 +374,7 @@ export async function extractTermsFromSlideText({ slideText, courseName, baseUrl
     apiKey,
     model,
     systemPrompt,
-    userPrompt: `课程：${courseName}\n\n课件文本：\n${slideText.slice(0, 6000)}`,
+    userPrompt: `课程：${courseName}\n\n课件文本：\n${slideText.slice(0, 12000)}`,
     temperature: 0.1,
     timeoutMs: 45000,
   });

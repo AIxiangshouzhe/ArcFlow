@@ -13,6 +13,7 @@ import {
 } from "./core.js";
 import { LLM_PRESETS, loadSettings, saveSettings, store } from "./storage.js";
 import { renderMarkdownWithMath } from "./markdown-math.js";
+import { extractSlideFile } from "./slide-parser.js";
 import {
   extractTermsWithFailover,
   generateSummaryWithFailover,
@@ -2256,22 +2257,83 @@ function openCsvImportModal() {
 function openAiExtractModal() {
   const course = state.courses.find((c) => c.id === state.glossaryCourseId);
   const wrap = document.createElement("div");
+  wrap.className = "slide-drop-zone";
   wrap.innerHTML = `
-    <textarea id="slideInput" class="textarea" placeholder="粘贴英文课件 / PPT 文本…"></textarea>
+    <div class="slide-upload-bar">
+      <input type="file" id="slideFileInput" accept=".pdf,.pptx,.docx,.txt,.md,.markdown,.srt,.csv" hidden>
+      <button type="button" id="btnPickSlideFile" class="subtle-btn btn-sm">导入课件文件</button>
+      <span class="slide-file-hint">支持 PDF / PPTX / DOCX / TXT / MD，可拖拽至此</span>
+    </div>
+    <div id="slideFileBadge" class="slide-file-badge hidden"></div>
+    <textarea id="slideInput" class="textarea" placeholder="粘贴英文课件文本，或点击上方导入课件文件…"></textarea>
     <div id="extractStatus" class="muted"></div>
     <div id="extractResults"></div>
   `;
   let extracted = [];
+  let isBusy = false;
+
+  const fileInput = wrap.querySelector("#slideFileInput");
+  const pickBtn = wrap.querySelector("#btnPickSlideFile");
+  const badge = wrap.querySelector("#slideFileBadge");
+  const inputEl = wrap.querySelector("#slideInput");
+  const status = wrap.querySelector("#extractStatus");
+
+  const handleFile = async (file) => {
+    if (!file || isBusy) return;
+    isBusy = true;
+    pickBtn.disabled = true;
+    pickBtn.textContent = "解析中…";
+    status.textContent = "正在本地解析课件…";
+    badge.classList.add("hidden");
+    try {
+      const doc = await extractSlideFile(file);
+      inputEl.value = doc.text;
+      const suffix = doc.truncated ? "（已截取前部分）" : "";
+      badge.textContent = `已导入：${doc.fileName} · ${doc.unitCount} ${doc.unitLabel} · ${doc.text.length} 字${suffix}`;
+      badge.classList.remove("hidden");
+      status.textContent = "解析完成，点击「提取」交由 AI 识别专业术语";
+    } catch (err) {
+      status.textContent = `解析失败：${err.message}`;
+    } finally {
+      isBusy = false;
+      pickBtn.disabled = false;
+      pickBtn.textContent = "导入课件文件";
+    }
+  };
+
+  pickBtn.onclick = () => {
+    fileInput.value = "";
+    fileInput.click();
+  };
+  fileInput.onchange = () => {
+    const f = fileInput.files?.[0];
+    if (f) handleFile(f);
+  };
+  wrap.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    wrap.classList.add("slide-drop-active");
+  });
+  wrap.addEventListener("dragleave", () => {
+    wrap.classList.remove("slide-drop-active");
+  });
+  wrap.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    wrap.classList.remove("slide-drop-active");
+    const f = ev.dataTransfer?.files?.[0];
+    if (f) handleFile(f);
+  });
 
   const doExtract = async () => {
-    const text = wrap.querySelector("#slideInput").value.trim();
-    if (!text) return showToast("请先粘贴课件文本");
-    const status = wrap.querySelector("#extractStatus");
+    if (isBusy) return;
+    const text = inputEl.value.trim();
+    if (!text) return showToast("请先导入课件文件或粘贴文本");
+    isBusy = true;
+    pickBtn.disabled = true;
     status.textContent = "提取中…";
     try {
       extracted = await extractTermsWithFailover({
         slideText: text,
-        courseName: course?.name || "EE & EV",
+        courseName: course?.name || "课程",
         settings: state.settings,
       });
       status.textContent = `已提取 ${extracted.length} 条`;
@@ -2290,6 +2352,9 @@ function openAiExtractModal() {
         .join("");
     } catch (err) {
       status.textContent = `失败：${err.message}`;
+    } finally {
+      isBusy = false;
+      pickBtn.disabled = false;
     }
   };
 

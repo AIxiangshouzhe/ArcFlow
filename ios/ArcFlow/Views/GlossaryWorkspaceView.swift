@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Native Glossary Workspace matching WebUI (#tab-glossary):
 /// Course pills, add/delete course, search, ASR keyterm token budget progress, CSV import, AI slide extract, term CRUD.
@@ -513,13 +514,53 @@ private struct AiTermExtractSheet: View {
 
     @State private var slideText: String = ""
     @State private var isExtracting: Bool = false
+    @State private var isParsingFile: Bool = false
+    @State private var isFileImporterPresented: Bool = false
+    @State private var importedFileSummary: String = ""
     @State private var statusText: String = ""
     @State private var extracted: [GlossaryTerm] = []
     @State private var selectedIds: Set<Int> = []
 
+    private var allowedTypes: [UTType] {
+        var types: [UTType] = [.pdf, .plainText]
+        if let pptx = UTType(filenameExtension: "pptx") { types.append(pptx) }
+        if let docx = UTType(filenameExtension: "docx") { types.append(docx) }
+        if let md = UTType(filenameExtension: "md") { types.append(md) }
+        return types
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    Button {
+                        isFileImporterPresented = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isParsingFile {
+                                ProgressView().scaleEffect(0.75)
+                            } else {
+                                Image(systemName: "doc.badge.plus")
+                            }
+                            Text(isParsingFile ? "解析中…" : "导入课件文件")
+                        }
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(isParsingFile || isExtracting)
+
+                    Text("PDF / PPTX / DOCX / TXT / MD")
+                        .font(.caption)
+                        .foregroundStyle(store.palette.textMuted)
+                    Spacer()
+                }
+
+                if !importedFileSummary.isEmpty {
+                    Text(importedFileSummary)
+                        .font(.caption)
+                        .foregroundStyle(store.palette.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
                 TextEditor(text: $slideText)
                     .frame(height: 130)
                     .padding(8)
@@ -527,7 +568,7 @@ private struct AiTermExtractSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(store.palette.borderStrong, lineWidth: 0.75))
                     .overlay(alignment: .topLeading) {
                         if slideText.isEmpty {
-                            Text("粘贴英文课件 / PPT / 大纲文本…")
+                            Text("粘贴英文课件文本，或点击上方导入课件文件…")
                                 .font(.system(size: 14))
                                 .foregroundStyle(store.palette.textMuted)
                                 .padding(.horizontal, 13)
@@ -607,6 +648,40 @@ private struct AiTermExtractSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .fileImporter(
+            isPresented: $isFileImporterPresented,
+            allowedContentTypes: allowedTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task { await handleImportedFile(url) }
+            case .failure(let err):
+                statusText = "选择文件失败：\(err.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleImportedFile(_ url: URL) async {
+        isParsingFile = true
+        importedFileSummary = ""
+        statusText = "正在本地解析课件…"
+        defer { isParsingFile = false }
+
+        do {
+            let doc = try await Task.detached(priority: .userInitiated) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return try SlideDocumentExtractor.extract(from: url)
+            }.value
+            slideText = doc.text
+            let suffix = doc.truncated ? "（已截取前部分）" : ""
+            importedFileSummary = "已导入：\(doc.fileName) · \(doc.unitCount) \(doc.unitLabel) · \(doc.text.count) 字\(suffix)"
+            statusText = "解析完成，点击「AI 提取」识别专业术语"
+        } catch {
+            statusText = "解析失败：\(error.localizedDescription)"
+        }
     }
 
     private func runExtract() async {

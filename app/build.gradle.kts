@@ -98,6 +98,7 @@ dependencies {
     // Networking & Preferences
     implementation(libs.okhttp)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.pdfbox.android)
 
     // Unit Tests
     testImplementation(libs.junit)
