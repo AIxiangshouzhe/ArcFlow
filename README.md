@@ -4,7 +4,7 @@
 
 <h1>声弧 · ArcFlow</h1>
 
-<p><b>专为电气工程与电动汽车（EE &amp; EV）长时间英文课堂打造的跨平台实时同传工作台</b></p>
+<p><b>面向全学科长时间英文课堂与学术讲座的跨平台实时同传工作台</b></p>
 
 <p>
   <a href="https://github.com/AIxiangshouzhe/ArcFlow/releases/latest">
@@ -107,10 +107,10 @@
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>⚡ EE &amp; EV 双层专业术语保护</h3>
+      <h3>📚 全学科自定义术语库与双层保护</h3>
       <ul>
-        <li>预置 <b>4 大课程 / 120+ 核心术语</b>（<code>SiC MOSFET</code>、<code>PMSM</code>、<code>FOC</code>、<code>SVPWM</code>、<code>BMS</code>、<code>EKF</code>、<code>800V architecture</code>、<code>ISO 26262</code> 等）</li>
-        <li>ASR 层热词预算严格控制在 <b>350 est. tokens</b> 内（低于官方 500 上限）</li>
+        <li>自由新建任意学科课程与术语库，支持 <b>PPT / 课件 AI 一键提取专业词汇</b>与 CSV 批量导入（内置示例词库，开箱即可体验）</li>
+        <li>ASR 层热词预算严格控制在 <b>350 est. tokens</b> 内（低于官方 500 上限），专业名词识别更准确</li>
         <li>免 Key 直译兜底采用 <code>ARCX0X</code> 行内占位符保护，专业词自然嵌回译文</li>
       </ul>
     </td>
@@ -142,7 +142,7 @@
 ```mermaid
 flowchart LR
     A["麦克风采集\n16kHz + AGC\n10s 环形缓冲"] --> B["Deepgram Nova-3\n流式识别\n(≤350 tokens 热词)"]
-    B --> C["最长优先\nEE/EV 术语匹配"]
+    B --> C["最长优先\n课程术语匹配"]
     C --> D{"翻译路由"}
     D -->|"主力 LLM"| E["DeepSeek / 通义千问\n带 4 句滑动上下文"]
     E -.->|"超时 / 报错"| F["备用 LLM 容灾\n自动无感切换"]
@@ -213,7 +213,7 @@ flowchart LR
 <summary><b>🔑 首次配置 API Key 与成本参考</b></summary>
 
 1. **必填 · Deepgram API Key**：打开 App → **「设置」** → 填入 Key → 点击 **「测试 Deepgram 连接」**。模型建议保持 **`nova-3`**，以获得最佳远场英文识别率与 `keyterm` 术语增强效果。
-2. **推荐 · LLM 专业翻译 Key（可选）**：选择预设（推荐 **DeepSeek** 或 **通义千问**）并填入 Key → 点击 **「测试 EE/EV 专业句翻译」**。一节 90 分钟英文课约几千到上万词，仅文本翻译成本通常仅几分钱量级。
+2. **推荐 · LLM 专业翻译 Key（可选）**：选择预设（推荐 **DeepSeek** 或 **通义千问**）并填入 Key → 点击测试翻译效果。一节 90 分钟英文课约几千到上万词，仅文本翻译成本通常仅几分钱量级。
 3. **可选 · 备用 LLM 容灾**：开启 **「启用备用 LLM 容灾线路」**（例如主力 DeepSeek + 备用免费额度的 `智谱 GLM Flash` 或 `硅基流动`），主力抖动时自动无感切换。
 4. **课后一键精译**：课上若因网络波动出现 `待精译` 标记，下课后在课堂详情页点击 **「精译」** 即可批量升级为专业 AI 译文。
 
@@ -222,7 +222,7 @@ flowchart LR
 <details>
 <summary><b>🎓 课堂实战技巧</b></summary>
 
-- **课前导入 PPT 术语**：在 **「术语库」** 切换到对应课程，点击 **「课件 AI 提取」**，粘贴当节课英文 PPT 文本即可一键提取并加入热词表。
+- **全学科课前建词库**：在 **「术语库」** 新建任意专业课程，点击 **「课件 AI 提取」** 粘贴英文 PPT / 讲义文本（或导入 CSV），一键生成本课程专属热词表。
 - **后排收音优化**：确认「设置」中已开启 **「教室远场自动增益（AGC）」**，手机麦克风朝向讲台方向放置。
 - **快捷键（Web / 桌面端）**：`⌘/Ctrl + B` 折叠侧栏 · `⌘/Ctrl + ,` 打开设置 · `⌘/Ctrl + F` 课内检索 · `⌘/Ctrl + K` 实时标重点 · `⌘/Ctrl + .` 暂停 / 继续同传。
 - **数据安全迁移**：在 **「设置 → 通用」** 一键导出 / 导入 `arcflow-backup` v2 JSON（默认不包含任何 API Key，可安心跨设备同步）。
