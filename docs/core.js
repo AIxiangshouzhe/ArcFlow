@@ -666,28 +666,59 @@ export function buildTxtExport(session, segments) {
   return lines.join("\n");
 }
 
-export async function shareOrDownloadExport(session, segments, format) {
-  const meta = {
-    md: { ext: "md", mime: "text/markdown", content: () => buildMarkdownExport(session, segments) },
-    srt: { ext: "srt", mime: "text/plain", content: () => buildSrtExport(segments) },
-    txt: { ext: "txt", mime: "text/plain", content: () => buildTxtExport(session, segments) },
-  }[format];
-  const text = meta.content();
-  const safeName = (session.title || "ArcFlow").replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_").slice(0, 40);
-  const filename = `${safeName}_${session.id}.${meta.ext}`;
-  const blob = new Blob([text], { type: `${meta.mime};charset=utf-8` });
+function isMobileExportEnvironment() {
+  if (typeof navigator === "undefined") return false;
+  if (navigator.userAgentData && typeof navigator.userAgentData.mobile === "boolean") {
+    return navigator.userAgentData.mobile;
+  }
+  const ua = navigator.userAgent || "";
+  if (/Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua)) return true;
+  if (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) return true;
+  return false;
+}
 
-  if (navigator.canShare && typeof File !== "undefined") {
-    const file = new File([blob], filename, { type: meta.mime });
-    if (navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({ title: session.title, files: [file] });
-        return "shared";
-      } catch (err) {
-        if (err.name === "AbortError") return "cancelled";
+export async function saveOrShareBlob({ blob, filename, mime, description, ext, title }) {
+  const isMobile = isMobileExportEnvironment();
+
+  if (isMobile) {
+    if (navigator.canShare && typeof File !== "undefined") {
+      const file = new File([blob], filename, { type: mime });
+      if (navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ title: title || filename, files: [file] });
+          return "shared";
+        } catch (err) {
+          if (err && err.name === "AbortError") return "cancelled";
+        }
       }
     }
+  } else if (typeof window !== "undefined" && typeof window.showSaveFilePicker === "function") {
+    const accept =
+      ext === "md"
+        ? { "text/markdown": [".md"], "text/plain": [".md"] }
+        : { [mime]: [`.${ext}`] };
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{ description: description || "导出文件", accept }],
+      });
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(blob);
+        await writable.close();
+      } catch (wErr) {
+        try {
+          await writable.abort();
+        } catch {}
+        throw wErr;
+      }
+      return "saved";
+    } catch (err) {
+      if (err && err.name === "AbortError") return "cancelled";
+      // Other picker errors (e.g. SecurityError / NotAllowedError) fall through to direct download.
+    }
   }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -695,6 +726,27 @@ export async function shareOrDownloadExport(session, segments, format) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
   return "downloaded";
+}
+
+export async function shareOrDownloadExport(session, segments, format) {
+  const meta = {
+    md: { ext: "md", mime: "text/markdown", description: "Markdown 笔记", content: () => buildMarkdownExport(session, segments) },
+    srt: { ext: "srt", mime: "text/plain", description: "SRT 双语字幕", content: () => buildSrtExport(segments) },
+    txt: { ext: "txt", mime: "text/plain", description: "纯文本", content: () => buildTxtExport(session, segments) },
+  }[format];
+  const text = meta.content();
+  const safeName = (session.title || "ArcFlow").replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_").slice(0, 40);
+  const filename = `${safeName}_${session.id}.${meta.ext}`;
+  const blob = new Blob([text], { type: `${meta.mime};charset=utf-8` });
+
+  return saveOrShareBlob({
+    blob,
+    filename,
+    mime: meta.mime,
+    description: meta.description,
+    ext: meta.ext,
+    title: session.title,
+  });
 }

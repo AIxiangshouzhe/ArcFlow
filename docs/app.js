@@ -6,6 +6,7 @@ import {
   formatDuration,
   isDegradedSegment,
   matchGlossary,
+  saveOrShareBlob,
   selectKeytermBudget,
   shareOrDownloadExport,
   testDeepgramConnection,
@@ -1322,7 +1323,7 @@ function openExportSessionModal(session) {
       const segs = await store.getSegmentsBySession(session.id);
       closeModal();
       const result = await shareOrDownloadExport(session, segs, f.fmt);
-      if (result === "downloaded") showToast(`已导出 .${f.fmt}`);
+      if (result === "saved" || result === "downloaded") showToast(`已导出 .${f.fmt}`);
     };
     wrap.appendChild(btn);
   }
@@ -2793,7 +2794,7 @@ function bindEvents() {
       const segs = await store.getSegmentsBySession(state.detailSessionId);
       if (!s) return;
       const result = await shareOrDownloadExport(s, segs, fmt);
-      if (result === "downloaded") showToast(`已导出 .${fmt}`);
+      if (result === "saved" || result === "downloaded") showToast(`已导出 .${fmt}`);
     };
   });
 
@@ -2993,27 +2994,17 @@ function bindEvents() {
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
       const filename = `ArcFlow_backup_${stamp}.json`;
       const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-      if (typeof File === "function" && navigator.canShare) {
-        try {
-          const file = new File([blob], filename, { type: "application/json" });
-          if (navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], title: filename });
-            showToast(`已导出备份（${backup.data.sessions.length} 堂课 · ${backup.data.terms.length} 条术语）`);
-            return;
-          }
-        } catch (err) {
-          if (err && err.name === "AbortError") return;
-        }
+      const result = await saveOrShareBlob({
+        blob,
+        filename,
+        mime: "application/json",
+        description: "ArcFlow 备份文件",
+        ext: "json",
+        title: filename,
+      });
+      if (result !== "cancelled") {
+        showToast(`已导出备份（${backup.data.sessions.length} 堂课 · ${backup.data.terms.length} 条术语）`);
       }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      showToast(`已导出备份（${backup.data.sessions.length} 堂课 · ${backup.data.terms.length} 条术语）`);
     } catch (err) {
       showToast(`导出失败：${err.message}`);
     }
